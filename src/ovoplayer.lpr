@@ -37,12 +37,12 @@ uses
   LCLExceptionStackTrace,
   LazLogger,
 {$ENDIF}
-
   Forms,
  {$IFDEF DARKSTYLE}
  uDarkStyleParams,
  uDarkStyleSchemes,
  uMetaDarkStyle,
+ MetaDarkStyle,
  {$ENDIF}
   singleinstance,
   // general functions
@@ -95,7 +95,7 @@ uses
   DefaultTranslator,  LCLVersion,
   ucustomplaylist, ufrfield, playlistbuilder, netprotocol,
   ImagesSupport, netsupport, guiconfig, SimpleSingleInstance,
-  equalizerband, uequalizer, equalizer, backendconfig, uscanresult, ovocomponents, MetaDarkStyle;
+  equalizerband, uequalizer, equalizer, backendconfig, uscanresult, ovocomponents;
 
 
 {$R *.res}
