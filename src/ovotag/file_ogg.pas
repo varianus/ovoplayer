@@ -40,7 +40,7 @@ type
     fBitRate: integer;
     FSamples: int64;
     function FGetChannelMode: string;
-    function GetSamples(const Source: TBaseStreamReader): integer;
+    function GetSamples(const Source: TBaseStreamReader): int64;
   protected
     function GetDuration: int64; override;
     function GetTags: TTags; override;
@@ -201,7 +201,7 @@ end;
 
 function TOGGReader.isUpdateable: boolean;
 begin
-  Result:=true;
+  Result := Assigned(fTags);
 end;
 
 function TOGGReader.FGetChannelMode: string;
@@ -212,189 +212,400 @@ begin
     Result := VORBIS_MODE[FChannelModeID];
 end;
 
+function ReadOggPage(Stream: TStream; out Header: TOggHeader;
+  out Lacing: TBytes; out Payload: TBytes): boolean;
+var
+  i, PayloadLen: integer;
+begin
+  Result := False;
+  if Stream.Read(Header, SizeOf(Header)) <> SizeOf(Header) then
+    Exit;
+  if string(Header.Marker) <> OGG_IDENTIFIER then
+    Exit;
+  SetLength(Lacing, Header.page_segments);
+  if Header.page_segments > 0 then
+    if Stream.Read(Lacing[0], Header.page_segments) <> Header.page_segments then
+      Exit;
+  PayloadLen := 0;
+  for i := 0 to Header.page_segments - 1 do
+    Inc(PayloadLen, Lacing[i]);
+  SetLength(Payload, PayloadLen);
+  if PayloadLen > 0 then
+    if Stream.Read(Payload[0], PayloadLen) <> PayloadLen then
+      Exit;
+  Result := True;
+end;
+
+procedure WriteOggPageWithCRC(Stream: TStream; var Header: TOggHeader;
+  const Lacing: array of byte; LacingCount: integer;
+  Payload: PByte; PayloadSize: integer);
+var
+  PageMem: TMemoryStream;
+  crc: cardinal;
+begin
+  Header.page_segments := LacingCount;
+  Header.page_checksum := 0;
+  PageMem := TMemoryStream.Create;
+  try
+    PageMem.WriteBuffer(Header, SizeOf(Header));
+    if LacingCount > 0 then
+      PageMem.WriteBuffer(Lacing[0], LacingCount);
+    if PayloadSize > 0 then
+      PageMem.WriteBuffer(Payload^, PayloadSize);
+    crc := 0;
+    CalculateCRC(crc, PageMem.Memory^, PageMem.Size);
+    Header.page_checksum := crc;
+    PageMem.Position := 0;
+    PageMem.WriteBuffer(Header, SizeOf(Header));
+    Stream.WriteBuffer(PageMem.Memory^, PageMem.Size);
+  finally
+    PageMem.Free;
+  end;
+end;
+
+procedure PacketizeVorbisPackets(Stream: TStream;
+  const Packets: array of TBytes; Serial: cardinal; StartSeqNo: cardinal;
+  out NextSeqNo: cardinal);
+var
+  Lacing: array [0..254] of byte;
+  LacingCount: integer;
+  PayloadMem: TMemoryStream;
+  PageContinuation: boolean;
+  SeqNo: cardinal;
+  pIdx, Offset, Remaining, SegSize: integer;
+  PktFinished: boolean;
+
+  procedure FlushPage(IsContinuedNext: boolean);
+  var
+    Hdr: TOggHeader;
+  begin
+    Hdr.Marker := 'OggS';
+    Hdr.stream_structure_version := 0;
+    if PageContinuation then
+      Hdr.header_type_flag := $01
+    else
+      Hdr.header_type_flag := $00;
+    if IsContinuedNext then
+      Hdr.absolute_granule_position := -1
+    else
+      Hdr.absolute_granule_position := 0;
+    Hdr.stream_serial_number := Serial;
+    Hdr.page_sequence_no := SeqNo;
+    Inc(SeqNo);
+    Hdr.page_checksum := 0;
+    Hdr.page_segments := LacingCount;
+    WriteOggPageWithCRC(Stream, Hdr, Lacing, LacingCount, PayloadMem.Memory, PayloadMem.Size);
+    LacingCount := 0;
+    PayloadMem.Clear;
+    PageContinuation := IsContinuedNext;
+  end;
+
+begin
+  SeqNo := StartSeqNo;
+  LacingCount := 0;
+  PageContinuation := False;
+  PayloadMem := TMemoryStream.Create;
+  try
+    for pIdx := 0 to High(Packets) do
+    begin
+      Offset := 0;
+      if Length(Packets[pIdx]) = 0 then
+      begin
+        Lacing[LacingCount] := 0;
+        Inc(LacingCount);
+        if LacingCount = 255 then
+          FlushPage(False);
+        Continue;
+      end;
+
+      while Offset < Length(Packets[pIdx]) do
+      begin
+        Remaining := Length(Packets[pIdx]) - Offset;
+        if Remaining >= 255 then
+          SegSize := 255
+        else
+          SegSize := Remaining;
+
+        Lacing[LacingCount] := SegSize;
+        Inc(LacingCount);
+        if SegSize > 0 then
+        begin
+          PayloadMem.WriteBuffer(Packets[pIdx][Offset], SegSize);
+          Inc(Offset, SegSize);
+        end;
+
+        PktFinished := SegSize < 255;
+        if LacingCount = 255 then
+          FlushPage(not PktFinished);
+
+        if PktFinished then
+          Break;
+
+        if (Offset = Length(Packets[pIdx])) and (SegSize = 255) then
+        begin
+          Lacing[LacingCount] := 0;
+          Inc(LacingCount);
+          if LacingCount = 255 then
+            FlushPage(False);
+          Break;
+        end;
+      end;
+    end;
+
+    if LacingCount > 0 then
+      FlushPage(False);
+  finally
+    PayloadMem.Free;
+  end;
+  NextSeqNo := SeqNo;
+end;
+
+function ExtractVorbisHeaderPackets(Stream: TStream; out Page0Header: TOggHeader;
+  out Page0Lacing, Page0Payload, CommentPacket, SetupPacket: TBytes;
+  out AudioStartOffset: int64): boolean;
+var
+  PageHdr: TOggHeader;
+  Lacing, Payload: TBytes;
+  PktMem: TMemoryStream;
+  Collected, i, pOff, Seg: integer;
+begin
+  Result := False;
+  Stream.Seek(0, soFromBeginning);
+  if not ReadOggPage(Stream, Page0Header, Page0Lacing, Page0Payload) then
+    Exit;
+
+  AudioStartOffset := Stream.Position;
+  SetLength(CommentPacket, 0);
+  SetLength(SetupPacket, 0);
+  Collected := 0;
+  PktMem := TMemoryStream.Create;
+  try
+    while (Collected < 2) and (Stream.Position < Stream.Size) do
+    begin
+      if not ReadOggPage(Stream, PageHdr, Lacing, Payload) then
+        Break;
+      pOff := 0;
+      for i := 0 to Length(Lacing) - 1 do
+      begin
+        Seg := Lacing[i];
+        if Seg > 0 then
+        begin
+          PktMem.WriteBuffer(Payload[pOff], Seg);
+          Inc(pOff, Seg);
+        end;
+        if Seg < 255 then
+        begin
+          Inc(Collected);
+          if Collected = 1 then
+          begin
+            SetLength(CommentPacket, PktMem.Size);
+            if PktMem.Size > 0 then
+              Move(PktMem.Memory^, CommentPacket[0], PktMem.Size);
+          end
+          else if Collected = 2 then
+          begin
+            SetLength(SetupPacket, PktMem.Size);
+            if PktMem.Size > 0 then
+              Move(PktMem.Memory^, SetupPacket[0], PktMem.Size);
+            Break;
+          end;
+          PktMem.Clear;
+        end;
+      end;
+      AudioStartOffset := Stream.Position;
+    end;
+  finally
+    PktMem.Free;
+  end;
+
+  Result := Collected >= 1;
+end;
+
 function TOGGReader.SaveToFile(AFileName: Tfilename): boolean;
 var
   SourceStream: TBaseStreamReader;
   DestStream: TBaseStreamReader;
-  MemoryStream: TmemoryStream;
-  Header: TOggHeader;
-  Start: byte;
-  FrameCount, dw: DWORD;
-  BlockHeader: VorbisHeader;
-  TagHeader: VorbisTag;
-  i: integer;
-  crc, savepos, offs, OldSize: DWORD;
-  LacingArray: array [1..$FF] of byte;
-
-  procedure SetLacingValues(const NewTagSize: DWORD);
-  var
-    Index, Position, Value: integer;
-    Buffer: array [1..$FF] of byte;
-  begin
-    { Set new lacing values for the second Ogg page }
-    Position := 1;
-    Value := 0;
-    for Index := header.page_segments downto 1 do
-    begin
-      if LacingArray[Index] < $FF then
-      begin
-        Position := Index;
-        Value := 0;
-      end;
-      Inc(Value, LacingArray[Index]);
-    end;
-    Value := Value + NewTagSize - OldSize;
-    // - SizeOf(Header) - SizeOf(TagHeader) - header.page_segments);
-    { Change lacing values at the beginning }
-    for Index := 1 to Value div $FF do
-      Buffer[Index] := $FF;
-    Buffer[(Value div $FF) + 1] := Value mod $FF;
-    if Position < header.page_segments then
-      for Index := Position + 1 to header.page_segments do
-        Buffer[Index - Position + (Value div $FF) + 1] :=
-          LacingArray[Index];
-    header.page_segments := header.page_segments - Position + (Value div $FF) + 1;
-    for Index := 1 to header.page_segments do
-      LacingArray[Index] := Buffer[Index];
-  end;
-
+  CommentMem: TMemoryStream;
+  Page0Header, AudioHdr: TOggHeader;
+  Page0Lacing, Page0Payload, CommentPacket, SetupPacket: TBytes;
+  AudioLacing, AudioPayload: TBytes;
+  NewCommentPacket: TBytes;
+  PacketsToWrite: array of TBytes;
+  AudioStartOffset: int64;
+  NextSeqNo: cardinal;
+  FramingByte: byte;
+  SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
 begin
-  Result := inherited SaveToFile(AFileName);
+  Result := False;
+  if (not Assigned(fTags)) or (fileName = '') or (not FileExists(fileName)) then
+    Exit;
+
+  inherited SaveToFile(AFileName);
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(fileName);
+  if SameFile then
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName))
+  else
+    TargetWriteName := AFileName;
+
   SourceStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
-  DestStream := TBaseStreamReader.Create(AFileName, fmCreate or fmOpenReadWrite or
-    fmShareDenyNone);
+  DestStream := nil;
   try
-    SourceStream.Read(Header, sizeof(Header));
-    DestStream.Write(Header, sizeof(Header));
+    if not ExtractVorbisHeaderPackets(SourceStream, Page0Header, Page0Lacing, Page0Payload,
+      CommentPacket, SetupPacket, AudioStartOffset) then
+      Exit;
 
-    for i := 1 to Header.page_segments do
-    begin
-      Start := SourceStream.ReadByte;
-      DestStream.WriteByte(Start);
+    DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or
+      fmShareDenyNone);
+
+    // Write Page 0 verbatim
+    DestStream.WriteBuffer(Page0Header, SizeOf(Page0Header));
+    if Length(Page0Lacing) > 0 then
+      DestStream.WriteBuffer(Page0Lacing[0], Length(Page0Lacing));
+    if Length(Page0Payload) > 0 then
+      DestStream.WriteBuffer(Page0Payload[0], Length(Page0Payload));
+
+    CommentMem := TMemoryStream.Create;
+    try
+      CommentMem.WriteBuffer(VORBIS_TAG_ID[1], Length(VORBIS_TAG_ID));
+      fTags.WriteToStream(CommentMem);
+      FramingByte := $01;
+      CommentMem.WriteBuffer(FramingByte, 1);
+      SetLength(NewCommentPacket, CommentMem.Size);
+      Move(CommentMem.Memory^, NewCommentPacket[0], CommentMem.Size);
+    finally
+      CommentMem.Free;
     end;
 
-    SourceStream.Read(BlockHeader, SizeOf(BlockHeader));
-    DestStream.Write(BlockHeader, sizeof(BlockHeader));
-
-    SourceStream.Read(Header, SizeOf(Header));
-    savepos := DestStream.Position;
-
-    Header.page_checksum := 0;
-    crc := 0;
-
-    offs := 0;
-    for i := 1 to Header.page_segments do
+    if Length(SetupPacket) > 0 then
     begin
-      Start := SourceStream.ReadByte;
-      Offs := offs + Start;
-      LacingArray[i] := Start;
+      SetLength(PacketsToWrite, 2);
+      PacketsToWrite[0] := NewCommentPacket;
+      PacketsToWrite[1] := SetupPacket;
+    end
+    else
+    begin
+      SetLength(PacketsToWrite, 1);
+      PacketsToWrite[0] := NewCommentPacket;
     end;
 
-    SourceStream.Read(TagHeader, SizeOf(TagHeader));
-    oldSize := 0;
+    PacketizeVorbisPackets(DestStream, PacketsToWrite, Page0Header.stream_serial_number, 1, NextSeqNo);
 
-    dw := SourceStream.ReadDWord;
-    OldSize := OldSize + Dw + SizeOf(DWord);
-
-    SourceStream.Seek(dw, soFromCurrent);
-    FrameCount := SourceStream.ReadDWord;
-    OldSize := OldSize + SizeOf(DWord);
-
-    for i := 0 to FrameCount - 1 do
+    SourceStream.Seek(AudioStartOffset, soFromBeginning);
+    while SourceStream.Position < SourceStream.Size do
     begin
-      dw := SourceStream.ReadDWord;
-      SourceStream.Seek(dw, soFromCurrent);
-      OldSize := OldSize + Dw + SizeOf(DWord);
+      if not ReadOggPage(SourceStream, AudioHdr, AudioLacing, AudioPayload) then
+      begin
+        if SourceStream.Size > SourceStream.Position then
+          DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+        Break;
+      end;
+      if AudioHdr.stream_serial_number = Page0Header.stream_serial_number then
+      begin
+        AudioHdr.page_sequence_no := NextSeqNo;
+        Inc(NextSeqNo);
+        if Length(AudioPayload) > 0 then
+          WriteOggPageWithCRC(DestStream, AudioHdr, AudioLacing, Length(AudioLacing),
+            @AudioPayload[0], Length(AudioPayload))
+        else
+          WriteOggPageWithCRC(DestStream, AudioHdr, AudioLacing, Length(AudioLacing),
+            nil, 0);
+      end
+      else
+      begin
+        DestStream.WriteBuffer(AudioHdr, SizeOf(AudioHdr));
+        if Length(AudioLacing) > 0 then
+          DestStream.WriteBuffer(AudioLacing[0], Length(AudioLacing));
+        if Length(AudioPayload) > 0 then
+          DestStream.WriteBuffer(AudioPayload[0], Length(AudioPayload));
+      end;
     end;
 
-    MemoryStream := TMemoryStream.Create;
-
-    fTags.WriteToStream(MemoryStream);
-
-    MemoryStream.Position := 0;
-
-    SetLacingValues(MemoryStream.Size);
-
-    DestStream.Write(Header, sizeof(Header));
-    offs := 0;
-    for i := 1 to Header.page_segments do
-    begin
-      Offs := offs + LacingArray[i];
-      DestStream.WriteByte(LacingArray[i]);
-    end;
-    DestStream.Write(TagHeader, sizeof(TagHeader));
-
-    DestStream.CopyFrom(MemoryStream, MemoryStream.Size);
-    DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
-
-    DestStream.Seek(savepos, soFromBeginning);
-
-    MemoryStream.Position := 0;
-    MemoryStream.CopyFrom(DestStream, SizeOf(Header) + Header.page_segments + offs);
-
-    crc := 0;
-    MemoryStream.Position := 0;
-    CalculateCRC(crc, MemoryStream.Memory^, MemoryStream.Size);
-
-    DestStream.Seek(savepos, soFromBeginning);
-    Header.page_checksum := crc;
-    DestStream.Write(Header, sizeof(Header));
-    result := true;
+    Result := True;
   finally
-    MemoryStream.Free;
     SourceStream.Free;
     DestStream.Free;
   end;
 
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := AFileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(AFileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, AFileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, AFileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
+  end;
 end;
 
-function TOGGReader.GetSamples(const Source: TBaseStreamReader): integer;
+function TOGGReader.GetSamples(const Source: TBaseStreamReader): int64;
 var
-  Index, DataIndex, Iterator: integer;
-  Data:   array [0..250] of char;
+  Index, Iterator: integer;
+  DataIndex: int64;
+  Data: array [0..250] of char;
   Header: TOggHeader;
 begin
   { Get total number of samples }
   Result := 0;
   for Index := 1 to 50 do
-    begin
+  begin
     DataIndex := Source.Size - (SizeOf(Data) - 10) * Index - 10;
+    if DataIndex < 0 then
+      DataIndex := 0;
     Source.Seek(DataIndex, soFromBeginning);
     Source.Read(Data, SizeOf(Data));
     { Get number of PCM samples from last Ogg packet header }
     for Iterator := SizeOf(Data) - 10 downto 0 do
       if Data[Iterator] + Data[Iterator + 1] + Data[Iterator + 2] + Data[Iterator + 3] = OGG_IDENTIFIER then
-        begin
+      begin
         Source.Seek(DataIndex + Iterator, soFromBeginning);
         Source.Read(Header, SizeOf(Header));
         Result := Header.absolute_granule_position;
         exit;
-        end;
-    end;
+      end;
+    if DataIndex = 0 then
+      Break;
+  end;
 end;
+
 function TOGGReader.LoadFromFile(AFileName: Tfilename): boolean;
 var
   fStream: TBaseStreamReader;
-  Header: TOggHeader;
-  //Start: byte;
+  Page0Header: TOggHeader;
+  Page0Lacing, Page0Payload, CommentPacket, SetupPacket: TBytes;
   BlockHeader: VorbisHeader;
   TagHeader: VorbisTag;
-  //BlockLength: integer;
-  //BlockType: integer;
-  i: integer;
-
+  AudioStartOffset: int64;
+  CommentStream: TMemoryStream;
 begin
   Result := inherited LoadFromFile(AFileName);
   fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
   try
-    fStream.Read(Header, sizeof(Header));
-    if string(Header.Marker) <> OGG_IDENTIFIER then
+    if not ExtractVorbisHeaderPackets(fStream, Page0Header, Page0Lacing, Page0Payload,
+      CommentPacket, SetupPacket, AudioStartOffset) then
       exit;
 
-    for i := 1 to Header.page_segments do
-      fStream.ReadByte;
-
-    fStream.Read(BlockHeader, SizeOf(BlockHeader));
+    if Length(Page0Payload) < SizeOf(BlockHeader) then
+      exit;
+    Move(Page0Payload[0], BlockHeader, SizeOf(BlockHeader));
     if BlockHeader.ID <> VORBIS_PARAMETERS_ID then
       exit;
 
@@ -402,24 +613,29 @@ begin
     FSampleRate := BlockHeader.SampleRate;
     fBitRate := BlockHeader.BitRateNominal div 1000;
 
-
-    fStream.Read(Header, sizeof(Header));
-    for i := 1 to Header.page_segments do
-      fStream.ReadByte;
-
-    fStream.Read(TagHeader, SizeOf(TagHeader));
+    if Length(CommentPacket) < SizeOf(TagHeader) then
+      exit;
+    Move(CommentPacket[0], TagHeader, SizeOf(TagHeader));
     if TagHeader.ID <> VORBIS_TAG_ID then
       exit;
 
-    ftags := TVorbisTags.Create;
-    ftags.ReadFromStream(fStream);
+    CommentStream := TMemoryStream.Create;
+    try
+      if Length(CommentPacket) > SizeOf(TagHeader) then
+        CommentStream.WriteBuffer(CommentPacket[SizeOf(TagHeader)],
+          Length(CommentPacket) - SizeOf(TagHeader));
+      CommentStream.Position := 0;
+      ftags := TVorbisTags.Create;
+      ftags.ReadFromStream(CommentStream);
+    finally
+      CommentStream.Free;
+    end;
 
-    FSamples:= GetSamples(fStream);
-
+    FSamples := GetSamples(fStream);
+    Result := Assigned(fTags) and (fTags.Count > 0);
   finally
     fstream.Free;
   end;
-
 end;
 
 initialization

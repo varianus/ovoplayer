@@ -23,25 +23,25 @@ unit file_wave;
 interface
 
 uses
-  Classes, SysUtils, AudioTag, baseTag, tag_Dummy;
+  Classes, SysUtils, AudioTag, baseTag, tag_Dummy, tag_Vorbis, tag_id3v2;
 
 const
   WaveFileMask: string = '*.wav;';
 
 type
-  WAVHeader = record
+  WAVHeader = packed record
     { RIFF file header }
     RIFFHeader: array [1..4] of char;   { Must be "RIFF" }
     FileSize: integer;                { Must be "RealFileSize - 8" }
     WAVEHeader: array [1..4] of char;   { Must be "WAVE" }
   end;
 
-  ChunkHeader = record  { Format information }
+  ChunkHeader = packed record  { Format information }
     ChunkName: array [1..4] of char;
     ChunkSize: cardinal;               { Format size }
   end;
 
-  FmtHeader = record
+  FmtHeader = packed record
     FormatID: word;                   { Format type code }
     ChannelNumber: word;                   { Number of channels }
     SampleRate: integer;                { Sample rate (hz) }
@@ -54,7 +54,7 @@ type
 
   TWaveReader = class(TTagReader)
   private
-    fTags: TDummyTags;
+    fTags: TTags;
     fMediaProperty: TMediaProperty;
     fFileSize: int64;
     fmt: FmtHeader;
@@ -80,11 +80,12 @@ function TWaveReader.GetDuration: int64;
 begin
   Result := 0;
   if (SampleNumber = 0) and (fmt.BytesPerSecond > 0) then
-    Result := trunc((ffilesize - DataPos) / fmt.BytesPerSecond) * 1000;
-
-  if (SampleNumber > 0) and (fmt.SampleRate > 0) then
-    Result := trunc(SampleNumber / (fmt.SampleRate * fmt.ChannelNumber * (fmt.BitsPerSample / 8))) * 1000;
-
+    Result := trunc(((ffilesize - DataPos) / fmt.BytesPerSecond) * 1000)
+  else if (SampleNumber > 0) and (fmt.SampleRate > 0) and
+          (fmt.ChannelNumber > 0) and (fmt.BitsPerSample > 0) then
+    Result := trunc((SampleNumber / (fmt.SampleRate * fmt.ChannelNumber * (fmt.BitsPerSample / 8))) * 1000)
+  else if (SampleNumber > 0) and (fmt.BytesPerSecond > 0) then
+    Result := trunc((SampleNumber / fmt.BytesPerSecond) * 1000);
 end;
 
 function TWaveReader.GetTags: TTags;
@@ -112,59 +113,138 @@ function TWaveReader.LoadFromFile(AFileName: Tfilename): boolean;
 var
   fStream: TFileStream;
   WaveH: WAVHeader;
-  Found: boolean;
-  Chunk: ChunkHeader;
-
-  function FindChunk(aChunk: string): boolean;
-  begin
-    Result := False;
-    repeat
-      // read next chunk
-      fStream.Read(Chunk.ChunkName, SizeOf(Chunk.ChunkName));
-
-      if Chunk.ChunkName <> aChunk then
-        begin
-          fStream.Read(Chunk.ChunkSize, SizeOf(Chunk.ChunkSize));
-          fStream.Seek(Chunk.ChunkSize, soCurrent);
-        end
-      else
-        Result := True;
-
-    until (Result) or (fStream.Position >= fFileSize);
-  end;
-
+  Chunk, SubChunk: ChunkHeader;
+  ChunkStart, NextPos, ListEnd, SubStart, SubNext: int64;
+  ToRead: cardinal;
+  ListType: array [1..4] of ansichar;
+  InfoTags: TVorbisTags;
+  ID3Tags: TID3Tags;
+  ID3Mem: TMemoryStream;
+  InfoBuf: array of ansichar;
+  InfoStr, MappedKey: string;
+  InfoFrame: TVorbisFrame;
 begin
   Result := inherited LoadFromFile(AFileName);
-  fTags := TDummyTags.Create;
+  fTags := nil;
+  InfoTags := nil;
+  Initialize(fmt);
+  DataPos := 0;
+  SampleNumber := 0;
+  fStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyNone);
   try
-    fStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyNone);
     fFileSize := fStream.Size;
-    fStream.Read(WaveH, SizeOf(WaveH));
-
-    if HeaderIsValid(WaveH) then
+    if fStream.Read(WaveH, SizeOf(WaveH)) = SizeOf(WaveH) then
     begin
-
-      if FindChunk('fmt ') then
+      if HeaderIsValid(WaveH) then
+      begin
+        while fStream.Position + SizeOf(Chunk) <= fFileSize do
         begin
-          fStream.Read(Chunk.ChunkSize, SizeOf(Chunk.ChunkSize));
-          fStream.Read(fmt, SizeOf(fmt));
-        end
-      else
-        Initialize(fmt);
+          if fStream.Read(Chunk, SizeOf(Chunk)) <> SizeOf(Chunk) then
+            Break;
+          ChunkStart := fStream.Position;
+          NextPos := ChunkStart + int64(Chunk.ChunkSize) + int64(Chunk.ChunkSize and 1);
+          if NextPos > fFileSize then
+            NextPos := fFileSize;
 
-      if FindChunk('data') then
-        begin
-          fStream.Read(Chunk.ChunkSize, SizeOf(Chunk.ChunkSize));
-          DataPos := fStream.Position;
-          SampleNumber := Chunk.ChunkSize;
+          if Chunk.ChunkName = 'fmt ' then
+          begin
+            ToRead := Chunk.ChunkSize;
+            if ToRead > SizeOf(fmt) then
+              ToRead := SizeOf(fmt);
+            if ToRead > 0 then
+              fStream.Read(fmt, ToRead);
+          end
+          else if Chunk.ChunkName = 'data' then
+          begin
+            DataPos := ChunkStart;
+            SampleNumber := Chunk.ChunkSize;
+          end
+          else if ((Chunk.ChunkName = 'id3 ') or (Chunk.ChunkName = 'ID3 ')) and (Chunk.ChunkSize >= 10) then
+          begin
+            ID3Mem := TMemoryStream.Create;
+            try
+              ID3Mem.CopyFrom(fStream, Chunk.ChunkSize);
+              ID3Mem.Position := 0;
+              ID3Tags := TID3Tags.Create;
+              if ID3Tags.ReadFromStream(ID3Mem) then
+              begin
+                FreeAndNil(fTags);
+                fTags := ID3Tags;
+              end
+              else
+                ID3Tags.Free;
+            finally
+              ID3Mem.Free;
+            end;
+          end
+          else if (Chunk.ChunkName = 'LIST') and (Chunk.ChunkSize >= 4) then
+          begin
+            ListEnd := ChunkStart + int64(Chunk.ChunkSize);
+            if ListEnd > fFileSize then
+              ListEnd := fFileSize;
+            if (fStream.Read(ListType, 4) = 4) and (ListType = 'INFO') then
+            begin
+              if not Assigned(InfoTags) then
+                InfoTags := TVorbisTags.Create;
+              while fStream.Position + SizeOf(SubChunk) <= ListEnd do
+              begin
+                if fStream.Read(SubChunk, SizeOf(SubChunk)) <> SizeOf(SubChunk) then
+                  Break;
+                SubStart := fStream.Position;
+                SubNext := SubStart + int64(SubChunk.ChunkSize) + int64(SubChunk.ChunkSize and 1);
+                if SubNext > ListEnd then
+                  SubNext := ListEnd;
+                if (SubChunk.ChunkSize > 0) and (SubStart + SubChunk.ChunkSize <= ListEnd) then
+                begin
+                  SetLength(InfoBuf, SubChunk.ChunkSize);
+                  fStream.ReadBuffer(InfoBuf[0], SubChunk.ChunkSize);
+                  InfoStr := CleanFixedString(InfoBuf);
+                  if InfoStr <> '' then
+                  begin
+                    MappedKey := '';
+                    if SubChunk.ChunkName = 'INAM' then MappedKey := 'TITLE'
+                    else if SubChunk.ChunkName = 'IART' then MappedKey := 'ARTIST'
+                    else if SubChunk.ChunkName = 'IPRD' then MappedKey := 'ALBUM'
+                    else if SubChunk.ChunkName = 'ICRD' then MappedKey := 'DATE'
+                    else if SubChunk.ChunkName = 'ICMT' then MappedKey := 'COMMENT'
+                    else if SubChunk.ChunkName = 'IGNR' then MappedKey := 'GENRE'
+                    else if (SubChunk.ChunkName = 'ITRK') or (SubChunk.ChunkName = 'TRCK') then MappedKey := 'TRACKNUMBER';
+                    if MappedKey <> '' then
+                    begin
+                      InfoFrame := TVorbisFrame.Create(MappedKey);
+                      InfoFrame.Tagger := InfoTags;
+                      InfoFrame.AsString := InfoStr;
+                      InfoTags.Add(InfoFrame);
+                    end;
+                  end;
+                end;
+                fStream.Seek(SubNext, soFromBeginning);
+              end;
+            end;
+          end;
+
+          fStream.Seek(NextPos, soFromBeginning);
         end;
-      fMediaProperty.ChannelMode := DecodeChannelNumber(fmt.ChannelNumber);
-      fMediaProperty.BitRate := fmt.BytesPerSecond * 8 div 1000;
-      fMediaProperty.Sampling := fmt.SampleRate;
+
+        fMediaProperty.ChannelMode := DecodeChannelNumber(fmt.ChannelNumber);
+        fMediaProperty.BitRate := fmt.BytesPerSecond * 8 div 1000;
+        fMediaProperty.Sampling := fmt.SampleRate;
+        Result := True;
+      end;
     end;
-
-
   finally
+    if not Assigned(fTags) then
+    begin
+      if Assigned(InfoTags) and (InfoTags.Count > 0) then
+        fTags := InfoTags
+      else
+      begin
+        InfoTags.Free;
+        fTags := TDummyTags.Create;
+      end;
+    end
+    else
+      InfoTags.Free;
     fStream.Free;
   end;
 

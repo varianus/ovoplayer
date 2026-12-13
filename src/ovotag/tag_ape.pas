@@ -102,22 +102,33 @@ var
   tmpName:string;
 begin
   Result := false;
+  if AStream.Position + 8 > AStream.Size then
+    exit;
   fSize:= (AStream.ReadDWord);
   fFlags:= (AStream.ReadDWord);
 
   tmpname:='';
-  DataType := fFlags and $03;
-  NextChar:= ansichar(AStream.ReadByte);
-  while Ord(NextChar) <> 0 do
+  DataType := (fFlags shr 1) and $03;
+
+  while AStream.Position < AStream.Size do
     begin
-      tmpName := tmpName + NextChar;
       NextChar:= ansichar(AStream.ReadByte);
+      if Ord(NextChar) = 0 then
+        break;
+      tmpName := tmpName + NextChar;
     end;
   Id := tmpName;
-  SetLength(Data, fSize+1);
+  if fSize > cardinal(AStream.Size - AStream.Position) then
+    exit;
 
-  AStream.Read(Data[0], fSize);
-  fValue:= copy(pchar(@Data[0]),1,fSize) ;
+  if fSize > 0 then
+    begin
+      SetLength(Data, fSize);
+      AStream.ReadBuffer(Data[0], fSize);
+      SetString(fValue, PAnsiChar(@Data[0]), fSize);
+    end
+  else
+    fValue := '';
   result:=true;
 end;
 
@@ -127,10 +138,12 @@ var
 begin
   fSize:= Length(fValue);
   AStream.WriteDWord(fSize);
-  AStream.WriteDWord(DataType);
-  AStream.Write(ID[1],Length(id));
+  AStream.WriteDWord((DataType and $03) shl 1);
+  if Length(id) > 0 then
+    AStream.Write(ID[1],Length(id));
   AStream.WriteByte(0);
-  AStream.Write(fValue[1],fSize);
+  if fSize > 0 then
+    AStream.Write(fValue[1],fSize);
   Result := 9 + Length(id) +fSize;
 
 end;
@@ -141,30 +154,33 @@ function TAPETags.ImportFromID3V1(AStream: TStream): boolean;
 var
   V1Rec : TID3V1Record;
   Frame : TAPEFrame;
+  sComment: string;
 begin
   result := false;
+  if AStream.Size < SizeOf(V1Rec) then
+    exit;
   AStream.Seek(AStream.Size - SizeOf(V1Rec), soFromBeginning);
   AStream.Read(V1Rec,  SizeOf(V1Rec));
   if V1Rec.Header <> 'TAG' then
     exit;
 
   Frame := TAPEFrame.Create('ARTIST');
-  Frame.AsString := trim(V1Rec.Artist);
+  Frame.AsString := CleanFixedString(V1Rec.Artist);
   Add(Frame);
 
   Frame := TAPEFrame.Create('ALBUM');
-  Frame.AsString := trim(V1Rec.Album);
+  Frame.AsString := CleanFixedString(V1Rec.Album);
   Add(Frame);
 
   Frame := TAPEFrame.Create('TITLE');
-  Frame.AsString := trim(V1Rec.Title);
+  Frame.AsString := CleanFixedString(V1Rec.Title);
   Add(Frame);
 
   Frame := TAPEFrame.Create('YEAR');
-  Frame.AsString := trim(V1Rec.Year);
+  Frame.AsString := CleanFixedString(V1Rec.Year);
   Add(Frame);
 
-  if V1Rec.Genre < 147 then
+  if V1Rec.Genre <= ID3_MaxGenreExtended then
     begin
       Frame := TAPEFrame.Create('GENRE');
       Frame.AsString := v1Genres[V1Rec.Genre];
@@ -174,18 +190,24 @@ begin
   if V1Rec.Stopper = #00 then
     begin
       Frame := TAPEFrame.Create('COMMENT');
-      Frame.AsString := trim(V1Rec.Comment);
+      Frame.AsString := CleanFixedString(V1Rec.Comment);
       Add(Frame);
 
-      Frame := TAPEFrame.Create('TRACK');
-      Frame.AsString := inttostr(v1rec.track);
-      Add(Frame);
+      if v1rec.track > 0 then
+      begin
+        Frame := TAPEFrame.Create('TRACK');
+        Frame.AsString := inttostr(v1rec.track);
+        Add(Frame);
+      end;
 
     end
   else
   begin
+    sComment := CleanFixedString(V1Rec.Comment);
+    if V1Rec.Stopper <> #0 then
+      sComment := Trim(sComment + V1Rec.Stopper + char(V1Rec.track));
     Frame := TAPEFrame.Create('COMMENT');
-    Frame.AsString := trim(V1Rec.Comment + V1Rec.stopper + char(V1Rec.track));
+    Frame.AsString := sComment;
     Add(Frame);
   end;
   result:=true;
@@ -201,14 +223,17 @@ begin
   Result.Comment := GetFrameValue('COMMENT');
   Result.Genre := GetFrameValue('GENRE');
   Result.Title := GetFrameValue('TITLE');
-  Result.Track := ExtractTrack(GetFrameValue('TRACK'));
   Result.TrackString := GetFrameValue('TRACK');
+  if Result.TrackString = '' then
+     Result.TrackString := GetFrameValue('TRACKNUMBER');
+  Result.Track := ExtractTrack(Result.TrackString);
   Result.Year := GetFrameValue('DATE');
   if Result.Year = '' then
      Result.Year := GetFrameValue('YEAR');
 
   if Result.AlbumArtist = '' then
      Result.AlbumArtist := result.Artist;
+  Result.HasImage := ImageCount > 0;
 end;
 
 procedure TAPETags.SetCommonTags(CommonTags: TCommonTags);
@@ -227,7 +252,7 @@ begin
   if CommonTags.Title <> '' then
      SetFrameValue('TITLE', CommonTags.Title, TAPEFrame);
   if CommonTags.TrackString <> '' then
-     SetFrameValue('TRACKNUMBER', CommonTags.TrackString, TAPEFrame);
+     SetFrameValue('TRACK', CommonTags.TrackString, TAPEFrame);
   if CommonTags.Year <> '' then
      SetFrameValue('DATE', CommonTags.Year, TAPEFrame);
 
@@ -240,47 +265,104 @@ var
   Frame: TAPEFrame;
   offset: Integer;
   V1Rec: TID3V1Record;
+  FoundAPE: boolean;
+  Img: TImageElement;
+  NullPos, DataLen: integer;
+  UpperID: string;
 begin
   Clear;
   result := false;
   FromV1 := false;
-  try
+  FoundAPE := false;
+  offset := 0;
 
+  if AStream.Size >= SizeOf(V1Rec) then
+  begin
     AStream.Seek(AStream.Size - SizeOf(V1Rec), soFromBeginning);
-    AStream.Read(V1Rec,  SizeOf(V1Rec));
+    AStream.Read(V1Rec, SizeOf(V1Rec));
+    if V1Rec.Header = 'TAG' then
+      offset := SizeOf(V1Rec);
+  end;
 
-    if V1Rec.Header <> 'TAG' then
-       Offset := 0
-    else
-       Offset := SizeOf(V1Rec);
-
+  if AStream.Size >= SizeOf(Header) + offset then
+  begin
     AStream.Seek(AStream.Size - SizeOf(Header) - offset, soFromBeginning);
     AStream.Read(Header, sizeof(Header));
-
-   if String(Header.Marker) <> APE_IDENTIFIER then
-      begin
-        if offset = SizeOf(V1rec) then
-           begin
-             FromV1 := ImportFromID3V1(AStream);
-             result:= FromV1;
-           end;
-        exit;
-      end;
-
-   AStream.Seek(AStream.Size - header.TagSize - offset,  soFromBeginning);
-
-    for i := 0 to header.count - 1 do
+    if (String(Header.Marker) = APE_IDENTIFIER) and
+       (header.TagSize >= SizeOf(Header)) and
+       (AStream.Size >= int64(header.TagSize) + offset) then
     begin
-      Frame := TAPEFrame.Create;
-      if Frame.ReadFromStream(AStream) then
-         add(Frame)
-      else
-        FreeAndNil(Frame);
+      AStream.Seek(AStream.Size - int64(header.TagSize) - offset, soFromBeginning);
+      FoundAPE := true;
     end;
-    Result := Count > 0;
-
-  finally
   end;
+
+  // Fallback: check APEv2 header at the beginning of the stream
+  if (not FoundAPE) and (AStream.Size >= SizeOf(Header)) then
+  begin
+    AStream.Seek(0, soFromBeginning);
+    AStream.Read(Header, sizeof(Header));
+    if (String(Header.Marker) = APE_IDENTIFIER) and
+       ((header.flags and (1 shl 29)) <> 0) and
+       (header.TagSize >= SizeOf(Header)) then
+      FoundAPE := true;
+  end;
+
+  if not FoundAPE then
+  begin
+    if offset = SizeOf(V1Rec) then
+    begin
+      FromV1 := ImportFromID3V1(AStream);
+      result := FromV1;
+    end;
+    exit;
+  end;
+
+  for i := 0 to integer(header.count) - 1 do
+  begin
+    Frame := TAPEFrame.Create;
+    if Frame.ReadFromStream(AStream) then
+    begin
+      Add(Frame);
+      UpperID := UpperCase(Frame.ID);
+      if (Frame.DataType = 1) and (Copy(UpperID, 1, 9) = 'COVER ART') then
+      begin
+        NullPos := Pos(#0, Frame.fValue);
+        if NullPos > 0 then
+          DataLen := Length(Frame.fValue) - NullPos
+        else
+          DataLen := Length(Frame.fValue);
+        if DataLen > 0 then
+        begin
+          Img := TImageElement.Create;
+          Img.ID := Frame.ID;
+          Img.FrameRef := Frame;
+          if NullPos > 0 then
+            Img.Description := Copy(Frame.fValue, 1, NullPos - 1);
+          Img.Image.WriteBuffer(Frame.fValue[NullPos + 1], DataLen);
+          Img.Image.Position := 0;
+          if (DataLen >= 2) and (Byte(Frame.fValue[NullPos + 1]) = $FF) and (Byte(Frame.fValue[NullPos + 2]) = $D8) then
+            Img.MIMEType := 'image/jpeg'
+          else if (DataLen >= 4) and (Copy(Frame.fValue, NullPos + 1, 4) = #137'PNG') then
+            Img.MIMEType := 'image/png'
+          else if (DataLen >= 4) and (Copy(Frame.fValue, NullPos + 1, 4) = 'GIF8') then
+            Img.MIMEType := 'image/gif'
+          else
+            Img.MIMEType := 'application/octet-stream';
+          if Pos('FRONT', UpperID) > 0 then
+            Img.PictureType := 3
+          else if Pos('BACK', UpperID) > 0 then
+            Img.PictureType := 4
+          else
+            Img.PictureType := 0;
+          AddImage(Img);
+        end;
+      end;
+    end
+    else
+      FreeAndNil(Frame);
+  end;
+  Result := (Count > 0) or (ImageCount > 0);
 end;
 
 function TAPETags.WriteToStream(AStream: TStream): DWord;

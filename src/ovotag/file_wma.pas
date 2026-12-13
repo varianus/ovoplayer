@@ -135,12 +135,13 @@ function TWMAReader.DumpInfo: TMediaProperty;
 begin
   Result := inherited DumpInfo;
   Result.BitRate:= fBitRate;
+  Result.Sampling:= fSampling;
   Result.ChannelMode:= fChannelMode;
 end;
 
 function TWMAReader.isUpdateable: boolean;
 begin
-  Result := True;
+  Result := Assigned(fTags);
 end;
 
 procedure TWMAReader.ImportContentDescription(AStream: TStream;
@@ -152,55 +153,56 @@ begin
 
   if ContentDescription.TitleLength > 0 then
   begin
-    SetLength(tmpValue, ContentDescription.TitleLength);
     if fTags.FramesByID['Title'] = nil then
     begin
+      SetLength(tmpValue, ContentDescription.TitleLength);
       Frame := TWMAFrame.Create('Title');
       Frame.DataType := 0;
       AStream.Read(tmpValue[0], ContentDescription.TitleLength);
       Frame.CopyBuffer(tmpValue[0], ContentDescription.TitleLength);
       fTags.Add(Frame);
-    end;
+    end
+    else
+      AStream.Seek(ContentDescription.TitleLength, soFromCurrent);
   end;
 
   if ContentDescription.AuthorLength > 0 then
   begin
-    SetLength(tmpValue, ContentDescription.AuthorLength);
     if fTags.FramesByID['Author'] = nil then
     begin
+      SetLength(tmpValue, ContentDescription.AuthorLength);
       Frame := TWMAFrame.Create('Author');
       Frame.DataType := 0;
       AStream.Read(tmpValue[0], ContentDescription.AuthorLength);
       Frame.CopyBuffer(tmpValue[0], ContentDescription.AuthorLength);
       fTags.Add(Frame);
-    end;
+    end
+    else
+      AStream.Seek(ContentDescription.AuthorLength, soFromCurrent);
   end;
 
   if ContentDescription.CopyrightLength > 0 then
-  begin
-    SetLength(tmpValue, ContentDescription.CopyrightLength);
-    AStream.Read(tmpValue[0], ContentDescription.CopyrightLength);
-  end;
+    AStream.Seek(ContentDescription.CopyrightLength, soFromCurrent);
 
   if ContentDescription.DescriptionLength > 0 then
   begin
-    SetLength(tmpValue, ContentDescription.DescriptionLength);
     if fTags.FramesByID['WM/DESCRIPTION'] = nil then
       begin
+        SetLength(tmpValue, ContentDescription.DescriptionLength);
         Frame := TWMAFrame.Create('WM/DESCRIPTION');
         Frame.DataType := 0;
         AStream.Read(tmpValue[0], ContentDescription.DescriptionLength);
         Frame.CopyBuffer(tmpValue[0], ContentDescription.DescriptionLength);
         fTags.Add(Frame);
-      end;
-    end;
+      end
+    else
+      AStream.Seek(ContentDescription.DescriptionLength, soFromCurrent);
+  end;
 
   if ContentDescription.RatingLength > 0 then
-  begin
-    SetLength(tmpValue, ContentDescription.RatingLength);
-    AStream.Read(tmpValue[0], ContentDescription.RatingLength);
-  end;
- SetLength(tmpValue, 0);
+    AStream.Seek(ContentDescription.RatingLength, soFromCurrent);
+
+  SetLength(tmpValue, 0);
 end;
 
 function TWMAReader.LoadFromFile(AFileName: Tfilename): boolean;
@@ -217,14 +219,17 @@ var
 begin
   Result := inherited LoadFromFile(AFileName);
 
+  fStream := nil;
   try
     fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
+    if fStream.Size < SizeOf(Header) then
+      Exit;
 
     fStream.ReadBuffer(Header, SizeOf(Header));
-    fTags := TWMATags.Create;
-
     if not IsEqualGUID(Header.ObjectHeader.ObjectID, WMA_HEADER_ID) then
-      exit;
+      Exit;
+
+    fTags := TWMATags.Create;
     fObjectCount := Header.ObjectCount;
     fHaveContentDescription := False;
     fHaveExtendedDescription := False;
@@ -279,80 +284,166 @@ function TWMAReader.SaveToFile(AFileName: Tfilename): boolean;
 var
   SourceStream: TBaseStreamReader;
   DestStream: TBaseStreamReader;
-  MemoryStream : TmemoryStream;
-
+  MemoryStream: TMemoryStream;
   Header: TWMaHeader;
   SubObjHeader: TObjectHeader;
-//  FileProperty: TWMAFileProperty;
-//  StreamProperty: TWMAStreamProperty;
-  ContentDescription: TWMAContentDescription;
-  NewSize: word;
-  fOrigCount : word;
+  NewSize, DestFileSize, DestFileSizeLE: QWord;
+  fOrigCount, WrittenObjectCount: DWord;
+  FilePropFileSizeOffset: int64;
+  WroteExtended: boolean;
+  SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
   i: integer;
 begin
-  Result := inherited SaveToFile(AFileName);
+  Result := False;
+  if (not Assigned(fTags)) or (FileName = '') or (not FileExists(FileName)) then
+    Exit;
 
+  inherited SaveToFile(AFileName);
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
+  if SameFile then
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName))
+  else
+    TargetWriteName := AFileName;
+
+  SourceStream := nil;
+  DestStream := nil;
+  MemoryStream := nil;
   try
-    SourceStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
-    DestStream := TBaseStreamReader.Create(AFileName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
+    try
+      SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
+      if SourceStream.Size < SizeOf(Header) then
+        Exit;
 
-    SourceStream.ReadBuffer(Header, SizeOf(Header));
-    fOrigCount := Header.ObjectCount;
-    if fHaveContentDescription then
-       dec(Header.ObjectCount);
+      SourceStream.ReadBuffer(Header, SizeOf(Header));
+      if not IsEqualGUID(Header.ObjectHeader.ObjectID, WMA_HEADER_ID) then
+        Exit;
 
-    if Not fHaveExtendedDescription then
-       inc(Header.ObjectCount);
+      fOrigCount := LEtoN(Header.ObjectCount);
+      NewSize := LEtoN(Header.ObjectHeader.ObjectSize);
+      WrittenObjectCount := 0;
+      WroteExtended := False;
+      FilePropFileSizeOffset := -1;
 
-    NewSize:= Header.ObjectHeader.ObjectSize;
-    DestStream.WriteBuffer(Header, SizeOf(Header));
+      DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
+      DestStream.WriteBuffer(Header, SizeOf(Header));
 
-    for i := 0 to fOrigCount -1 do
-    begin
-      SourceStream.Read(SubObjHeader, SizeOf(SubObjHeader));
-      if IsEqualGUID(SubObjHeader.ObjectID, WMA_CONTENT_DESCRIPTION) then
+      i := 0;
+      while i < integer(fOrigCount) do
       begin
-       SourceStream.Read(ContentDescription, SizeOf(TWMAContentDescription));
-       SourceStream.Seek(ContentDescription.AuthorLength +
-                         ContentDescription.CopyrightLength +
-                         ContentDescription.DescriptionLength +
-                         ContentDescription.RatingLength +
-                         ContentDescription.TitleLength, soFromCurrent);
+        if SourceStream.Position + SizeOf(SubObjHeader) > SourceStream.Size then
+          Exit;
+        SourceStream.ReadBuffer(SubObjHeader, SizeOf(SubObjHeader));
+        SubObjHeader.ObjectSize := LEtoN(SubObjHeader.ObjectSize);
+        if (SubObjHeader.ObjectSize < SizeOf(SubObjHeader)) or
+           (SubObjHeader.ObjectSize - SizeOf(SubObjHeader) > QWord(SourceStream.Size - SourceStream.Position)) then
+          Exit;
 
-       NewSize := NewSize - SubObjHeader.ObjectSize;
-      end
-      else
-      if IsEqualGUID(SubObjHeader.ObjectID, WMA_EXTENDED_CONTENT_DESCRIPTION) then
+        if IsEqualGUID(SubObjHeader.ObjectID, WMA_CONTENT_DESCRIPTION) then
+        begin
+          SourceStream.Seek(SubObjHeader.ObjectSize - SizeOf(SubObjHeader), soFromCurrent);
+          NewSize := NewSize - SubObjHeader.ObjectSize;
+        end
+        else if IsEqualGUID(SubObjHeader.ObjectID, WMA_EXTENDED_CONTENT_DESCRIPTION) then
+        begin
+          MemoryStream := TMemoryStream.Create;
+          try
+            SourceStream.Seek(SubObjHeader.ObjectSize - SizeOf(SubObjHeader), soFromCurrent);
+            fTags.WriteToStream(MemoryStream);
+            MemoryStream.Position := 0;
+            NewSize := NewSize - SubObjHeader.ObjectSize + QWord(MemoryStream.Size) + SizeOf(SubObjHeader);
+            SubObjHeader.ObjectSize := NtoLE(QWord(MemoryStream.Size) + SizeOf(SubObjHeader));
+            DestStream.WriteBuffer(SubObjHeader, SizeOf(SubObjHeader));
+            if MemoryStream.Size > 0 then
+              DestStream.CopyFrom(MemoryStream, MemoryStream.Size);
+          finally
+            FreeAndNil(MemoryStream);
+          end;
+          WroteExtended := True;
+          Inc(WrittenObjectCount);
+        end
+        else
+        begin
+          DestStream.WriteBuffer(SubObjHeader, SizeOf(SubObjHeader));
+          if IsEqualGUID(SubObjHeader.ObjectID, WMA_FILE_PROPERTIES) and
+             (SubObjHeader.ObjectSize >= SizeOf(SubObjHeader) + 24) then
+            FilePropFileSizeOffset := DestStream.Position + 16;
+          if SubObjHeader.ObjectSize > SizeOf(SubObjHeader) then
+            DestStream.CopyFrom(SourceStream, SubObjHeader.ObjectSize - SizeOf(SubObjHeader));
+          Inc(WrittenObjectCount);
+        end;
+        Inc(i);
+      end;
+
+      if not WroteExtended then
       begin
         MemoryStream := TMemoryStream.Create;
-        SourceStream.Seek(SubObjHeader.ObjectSize - SizeOf(SubObjHeader), soFromCurrent);
-        fTags.WriteToStream(MemoryStream);
-        MemoryStream.Position:= 0;
-        NewSize :=  NewSize - SubObjHeader.ObjectSize + MemoryStream.Size + SizeOf(SubObjHeader);
-        SubObjHeader.ObjectSize := MemoryStream.Size + SizeOf(SubObjHeader);
-        DestStream.Write(SubObjHeader, SizeOf(SubObjHeader));
-        DestStream.CopyFrom(MemoryStream, MemoryStream.Size);
-        MemoryStream.free;
-      end
-      else
-      begin
-        DestStream.Write(SubObjHeader, SizeOf(SubObjHeader));
-        DestStream.CopyFrom(SourceStream, SubObjHeader.ObjectSize - SizeOf(SubObjHeader));
+        try
+          fTags.WriteToStream(MemoryStream);
+          MemoryStream.Position := 0;
+          SubObjHeader.ObjectID := WMA_EXTENDED_CONTENT_DESCRIPTION;
+          NewSize := NewSize + QWord(MemoryStream.Size) + SizeOf(SubObjHeader);
+          SubObjHeader.ObjectSize := NtoLE(QWord(MemoryStream.Size) + SizeOf(SubObjHeader));
+          DestStream.WriteBuffer(SubObjHeader, SizeOf(SubObjHeader));
+          if MemoryStream.Size > 0 then
+            DestStream.CopyFrom(MemoryStream, MemoryStream.Size);
+        finally
+          FreeAndNil(MemoryStream);
+        end;
+        Inc(WrittenObjectCount);
       end;
+
+      if SourceStream.Size > SourceStream.Position then
+        DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+
+      DestFileSize := QWord(DestStream.Size);
+      if FilePropFileSizeOffset > 0 then
+      begin
+        DestStream.Seek(FilePropFileSizeOffset, soFromBeginning);
+        DestFileSizeLE := NtoLE(DestFileSize);
+        DestStream.WriteBuffer(DestFileSizeLE, SizeOf(DestFileSizeLE));
+      end;
+
+      DestStream.Seek(0, soFromBeginning);
+      Header.ObjectHeader.ObjectSize := NtoLE(NewSize);
+      Header.ObjectCount := NtoLE(WrittenObjectCount);
+      DestStream.WriteBuffer(Header, SizeOf(Header));
+      Result := True;
+    except
+      Result := False;
     end;
-
-    if Not fHaveExtendedDescription then
-       NewSize :=  NewSize + fTags.WriteToStream(DestStream) + SizeOf(SubObjHeader);
-
-    DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
-    DestStream.Seek(0, soFromBeginning);
-    Header.ObjectHeader.ObjectSize:= NewSize;
-    DestStream.WriteBuffer(Header, SizeOf(Header));
-
-
   finally
-    SourceStream.free;
-    DestStream.free;
+    MemoryStream.Free;
+    SourceStream.Free;
+    DestStream.Free;
+  end;
+
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := AFileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(AFileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, AFileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, AFileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
   end;
 end;
 

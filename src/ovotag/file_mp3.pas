@@ -400,8 +400,10 @@ begin
     else
     begin
       MPEGSize := FMPEGEnd - FMPEGStart;
-      Result := trunc((MPEGSize - FFrame.Position) /
-        GetBitRate(FFrame) * 8);
+      if GetBitRate(FFrame) > 0 then
+        Result := trunc(MPEGSize / GetBitRate(FFrame) * 8)
+      else
+        Result := 0;
     end;
   end
   else
@@ -415,19 +417,8 @@ begin
 end;
 
 function TMP3Reader.UpdateFile: boolean;
-var
-  SaveFile: String;
 begin
-  SaveFile:=  ChangeFileExt(FileName, '.~.'+ ExtractFileExt(FileName));
-
-  result := SaveToFile(SaveFile);
-
-  // renaming is needed only when file has been rebuilt
-  if Result and (fTags.Padding < 1) then
-    begin
-      result := DeleteFile(FileName);
-      result := RenameFile(SaveFile, FileName);
-    end;
+  Result := SaveToFile(FileName);
 end;
 
 function TMP3Reader.isUpdateable: boolean;
@@ -460,7 +451,7 @@ begin
       until (FFrame.Found) or (Transferred < SizeOfData);
     if FFrame.Found then
     begin
-      FFrame.Position := fStream.Position + FFrame.Position;
+      FFrame.Position := (fStream.Position - Transferred) + FFrame.Position;
       FMPEGStart := FFrame.Position;
       FMPEGEnd := fStream.Size;
       fMediaProperty.BitRate:= getbitrate(fframe);
@@ -477,42 +468,113 @@ function TMP3Reader.SaveToFile(AFileName: Tfilename): boolean;
 var
   SourceStream: TBufferedFileStream;
   DestStream: TBufferedFileStream;
-  fOldSize: integer;
+  fOldSize: int64;
   wHeader : TID3Header;
   RealSize: DWord;
+  SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
 begin
-  result:= true;
+  Result := False;
+  if (not Assigned(fTags)) or (FileName = '') or (not FileExists(FileName)) then
+    Exit;
+
   inherited SaveToFile(AFilename);
-  SourceStream := TBufferedFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone);
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
 
-  SourceStream.Read(wheader, SizeOf(wheader));
-  if wheader.Marker = ID3_HEADER_MARKER then
-    fOldSize := SyncSafe_Decode(wheader.size);
+  if SameFile then
+  begin
+    SourceStream := TBufferedFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone);
+    try
+      fOldSize := 0;
+      FillChar(wHeader, SizeOf(wHeader), 0);
+      if SourceStream.Size >= SizeOf(wHeader) then
+        SourceStream.Read(wheader, SizeOf(wheader));
+      if wheader.Marker = ID3_HEADER_MARKER then
+      begin
+        fOldSize := SyncSafe_Decode(wheader.size) + SizeOf(wHeader);
+        if fOldSize > SourceStream.Size then
+          fOldSize := SourceStream.Size;
+      end;
 
-  RealSize := fTags.RealSize;
-
-  if fOldSize >= RealSize then
-    begin
-      // enough padding, rewrite only header sand clear padding
-      fTags.Padding := fOldSize - RealSize;
-      SourceStream.Seek(0, soFromBeginning);
-      fTags.WriteToStream(SourceStream);
-    end
+      RealSize := fTags.RealSize;
+      if (fOldSize >= SizeOf(wHeader)) and (DWord(fOldSize - SizeOf(wHeader)) >= RealSize) then
+      begin
+        // Enough padding: rewrite only header in-place
+        fTags.Padding := (fOldSize - SizeOf(wHeader)) - RealSize;
+        SourceStream.Seek(0, soFromBeginning);
+        fTags.WriteToStream(SourceStream);
+        Result := True;
+        Exit;
+      end;
+    finally
+      SourceStream.Free;
+    end;
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName));
+  end
   else
-  Try
-      // Not enough padding, rebuild the file
-      DestStream := TBufferedFileStream.Create(AFileName, fmCreate or fmOpenReadWrite or fmShareDenyWrite);
-      fTags.Padding := -1;
-    SourceStream.Seek(fOldSize, soFromBeginning);
-    fTags.WriteToStream(DestStream);
-    DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
-      DestStream.Free;
-  Except
-    Result:=false;
+    TargetWriteName := AFileName;
+
+  SourceStream := TBufferedFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+  DestStream := nil;
+  try
+    fOldSize := 0;
+    FillChar(wHeader, SizeOf(wHeader), 0);
+    if SourceStream.Size >= SizeOf(wHeader) then
+      SourceStream.Read(wheader, SizeOf(wheader));
+    if wheader.Marker = ID3_HEADER_MARKER then
+    begin
+      fOldSize := SyncSafe_Decode(wheader.size) + SizeOf(wHeader);
+      if fOldSize > SourceStream.Size then
+        fOldSize := SourceStream.Size;
+    end;
+
+    RealSize := fTags.RealSize;
+    try
+      DestStream := TBufferedFileStream.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyWrite);
+      if (fOldSize >= SizeOf(wHeader)) and (DWord(fOldSize - SizeOf(wHeader)) >= RealSize) then
+        fTags.Padding := (fOldSize - SizeOf(wHeader)) - RealSize
+      else
+        fTags.Padding := -1;
+      SourceStream.Seek(fOldSize, soFromBeginning);
+      fTags.WriteToStream(DestStream);
+      if SourceStream.Size > SourceStream.Position then
+        DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+      Result := True;
+    except
+      Result := False;
+    end;
+  finally
+    DestStream.Free;
+    SourceStream.Free;
   end;
 
-  SourceStream.Free;
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
 
+  if SameFile then
+  begin
+    BackupFile := FileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(FileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, FileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, FileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
+  end;
 end;
 
 initialization

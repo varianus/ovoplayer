@@ -54,7 +54,7 @@ type
 
 
 implementation
-uses CommonFunctions;
+uses CommonFunctions, base64;
 { TVorbisFrame }
 
 function TVorbisFrame.GetAsString: string;
@@ -92,14 +92,14 @@ function TVorbisFrame.WriteToStream(AStream: TStream): DWord;
 var
   fSize:Cardinal;
   Data: String;
-//  iSep :Integer;
 begin
   Result := 0;
   Data:= (ID+'='+fValue);
   fSize:= Length(Data);
   AStream.WriteDWord(fSize);
-  AStream.Write(Data[1], fSize);
-  Result:=fSize;
+  if fSize > 0 then
+    AStream.Write(Data[1], fSize);
+  Result:= SizeOf(DWord) + fSize;
 end;
 
 { TVorbisTags }
@@ -110,29 +110,43 @@ var
   size: DWord;
   tmpstr: array of Ansichar;
 begin
+  Result := false;
+  if AStream.Position + 8 > AStream.Size then
+    exit;
   img := TImageElement.Create;
   img.PictureType:= BetoN(AStream.ReadDWord);
 
   Size := BetoN(AStream.ReadDWord);
-  SetLength(tmpstr, size);
-  AStream.read(tmpstr[0], size);
-  img.MIMEType:= strpas(@tmpstr[0]);
+  if Size > 0 then
+  begin
+    SetLength(tmpstr, size);
+    AStream.ReadBuffer(tmpstr[0], size);
+    SetString(img.MIMEType, PAnsiChar(@tmpstr[0]), size);
+  end
+  else
+    img.MIMEType := '';
 
   Size := BetoN(AStream.ReadDWord);
-  SetLength(tmpstr, size);
-  if size <> 0 then
-     begin
-       AStream.read(tmpstr[0], size);
-       img.Description:=Utf8ToAnsi(strpas(@tmpstr[0]));
-     end;
+  if Size > 0 then
+  begin
+    SetLength(tmpstr, size);
+    AStream.ReadBuffer(tmpstr[0], size);
+    SetString(img.Description, PAnsiChar(@tmpstr[0]), size);
+  end
+  else
+    img.Description := '';
 
   AStream.ReadDWord; // width
-  AStream.ReadDWord; // heigth
+  AStream.ReadDWord; // height
   AStream.ReadDWord; // Color depth
-  AStream.ReadDWord; // number of color
+  AStream.ReadDWord; // number of colors
 
   Size := BetoN(AStream.ReadDWord);
-  img.Image.CopyFrom(AStream, Size);
+  if (Size > 0) and (AStream.Position + Size <= AStream.Size) then
+  begin
+    img.Image.CopyFrom(AStream, Size);
+    img.Image.Position := 0;
+  end;
   AddImage(img);
   Result:= true;
 end;
@@ -149,9 +163,13 @@ begin
      Result.Comment := GetFrameValue('DESCRIPTION');
   Result.Genre := GetFrameValue('GENRE');
   Result.Title := GetFrameValue('TITLE');
-  Result.Track := ExtractTrack(GetFrameValue('TRACKNUMBER'));
   Result.TrackString := GetFrameValue('TRACKNUMBER');
+  if Result.TrackString = '' then
+     Result.TrackString := GetFrameValue('TRACK');
+  Result.Track := ExtractTrack(Result.TrackString);
   Result.Year := GetFrameValue('DATE');
+  if Result.Year = '' then
+     Result.Year := GetFrameValue('YEAR');
 
   if Result.AlbumArtist = '' then
      Result.AlbumArtist := result.Artist;
@@ -184,9 +202,7 @@ end;
 function TVorbisTags.WriteToStream(AStream: TStream): DWord;
 var
   fSize: cardinal;
-//  Data: array of char;
   i: LongInt;
-//  Frame: TVorbisFrame;
 begin
   fSize:= Length(Vendor);
 
@@ -194,17 +210,14 @@ begin
      AStream.WriteDWord(FSize)
   else
     begin
-      inc(fSize);
       AStream.WriteDWord(FSize);
       AStream.Write(Vendor[1], fSize);
     end;
 
-
+  Result := SizeOf(DWord) * 2 + fSize;
   AStream.WriteDWord(Count);
   for i := 0 to Count - 1 do
-    Frames[i].WriteTostream (AStream);
-
-  result := SizeOf(DWord) * 2;
+    Result := Result + Frames[i].WriteTostream (AStream);
 
 end;
 
@@ -215,6 +228,8 @@ var
   FrameCount: cardinal;
   i: longint;
   Frame: TVorbisFrame;
+  Decoded: string;
+  PicStream: TMemoryStream;
 begin
   Clear;
   fSize := AStream.ReadDWord;
@@ -230,7 +245,24 @@ begin
     begin
       Frame := TVorbisFrame.Create;
       if Frame.ReadFromStream(AStream) then
-         add(Frame)
+         begin
+           if Frame.ID = 'METADATA_BLOCK_PICTURE' then
+             begin
+               Decoded := DecodeStringBase64(Frame.AsString);
+               if Length(Decoded) > 0 then
+                 begin
+                   PicStream := TMemoryStream.Create;
+                   try
+                     PicStream.WriteBuffer(Decoded[1], Length(Decoded));
+                     PicStream.Position := 0;
+                     ReadImageFromStream(PicStream);
+                   finally
+                     PicStream.Free;
+                   end;
+                 end;
+             end;
+           add(Frame);
+         end
       else
          FreeAndNil(Frame);
     end;

@@ -38,6 +38,7 @@ function ExtractString(Encoding: byte; p: pbyte; size: cardinal): string; overlo
 function ExtractString_ANSI(p: pbyte; size: cardinal): string;
 function ExtractString_UTF8(p: pbyte; size: cardinal): string;
 function ExtractString_UTF16(p: pbyte; size: cardinal; Encoding: byte): string;
+function CleanFixedString(const Buf: array of ansichar): string;
 
 
 procedure FixTrack(const TrackString: string; const TrackNr: integer; out TrackStringFixed: string;
@@ -128,6 +129,8 @@ var
   i: Integer;
 begin
   Result := false;
+  if Length(YearString) < 4 then
+    exit;
   for i := 1 to 4 do
     if not (YearString[i] in ['0'..'9']) then
       exit;
@@ -136,7 +139,7 @@ end;
 
 function ExtractGenre(const GenreString: string; offset: integer = 0): string;
 var
-  GenreNumber: integer;
+  GenreNumber, MappedIndex: integer;
   TmpString, tt: string;
   DelimPos: SizeInt;
 begin
@@ -159,8 +162,18 @@ begin
         Break;
       GenreNumber := 255;
       tt := Copy(TmpString, 2, DelimPos - 2);
-      if TryStrToInt(Copy(TmpString, 2, DelimPos - 2), GenreNumber) and (GenreNumber <= ID3_MaxGenreExtended) then
-        Result := Result + ' ' + v1Genres[GenreNumber + offset]
+      if TryStrToInt(tt, GenreNumber) then
+      begin
+        MappedIndex := GenreNumber + offset;
+        if (MappedIndex >= 0) and (MappedIndex <= ID3_MaxGenreExtended) then
+          Result := Result + ' ' + v1Genres[MappedIndex]
+        else
+        begin
+          Result    := Result + TmpString;
+          TmpString := '';
+          break;
+        end;
+      end
       else
       begin  //Safety check
         Result    := Result + TmpString;
@@ -171,35 +184,19 @@ begin
     end;
   end;
   if Result = '' then
-    if TryStrToInt(TmpString, GenreNumber) and (GenreNumber <= ID3_MaxGenreExtended) then
+  begin
+    if TryStrToInt(TmpString, GenreNumber) and
+       ((GenreNumber + offset) >= 0) and ((GenreNumber + offset) <= ID3_MaxGenreExtended) then
       Result := Result + ' ' + v1Genres[GenreNumber + offset]
     else
-      Result := (Result + ' ' + TmpString)
+      Result := Result + ' ' + TmpString;
+  end
   else
-    Result := (Result + ' ' + TmpString);
+    Result := Result + ' ' + TmpString;
   Result := trim(Result);
 end;
 
 { --------------------------------------------------------------------------- }
-
-//function ExtractText(const SourceString: string; LanguageID: boolean): string;
-//var
-//  Source: string;
-//  EncodingID: char;
-//begin
-//  { Extract significant text data from a complex field }
-//  Source := SourceString;
-//  Result := '';
-//  if Length(Source) > 0 then
-//  begin
-//    EncodingID := Source[1];
-//    if LanguageID then
-//      Delete(Source, 1, 4)
-//    else
-//      Delete(Source, 1, 1);
-//    Result := GetANSI(EncodingID + Source);
-//  end;
-//end;
 
 function Swap32(const Figure: DWORD): DWORD;
 var
@@ -255,16 +252,46 @@ end;
 
 
 function ExtractString_ANSI(p: pbyte; size: cardinal): string;
+var
+  len: cardinal;
+  raw: ansistring;
 begin
-  Result := ISO_8859_1ToUTF8(pansichar(p));
+  len := 0;
+  while (len < size) and (p[len] <> 0) do
+    Inc(len);
+  if len = 0 then
+    Exit('');
+  SetString(raw, pansichar(p), len);
+  Result := ISO_8859_1ToUTF8(raw);
 end;
 
 function ExtractString_UTF8(p: pbyte; size: cardinal): string;
 var
-  l: cardinal;
+  len: cardinal;
 begin
-  l := size;
-  Result := (copy(PChar(p), 1, l));
+  len := 0;
+  while (len < size) and (p[len] <> 0) do
+    Inc(len);
+  if len = 0 then
+    Exit('');
+  SetString(Result, pansichar(p), len);
+end;
+
+function CleanFixedString(const Buf: array of ansichar): string;
+var
+  i, len: integer;
+begin
+  len := Length(Buf);
+  for i := 0 to len - 1 do
+    if Buf[i] = #0 then
+    begin
+      len := i;
+      break;
+    end;
+  if len <= 0 then
+    Exit('');
+  SetString(Result, PAnsiChar(@Buf[0]), len);
+  Result := Trim(Result);
 end;
 
 function ExtractString_UTF16(p: pbyte; size: cardinal; Encoding:byte): string;

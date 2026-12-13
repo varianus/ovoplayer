@@ -138,13 +138,24 @@ end;
 { TWMAFrame }
 
 function TWMAFrame.GetAsString: string;
+var
+  CharCount: integer;
 begin
   case DataType of
-    0: Result := Utf16toUtf8(@fValue[0], (Length(fValue) div sizeof(WideChar)) -1);
+    0:
+    begin
+      CharCount := Length(fValue) div SizeOf(WideChar);
+      while (CharCount > 0) and (PWord(@fValue[(CharCount - 1) * SizeOf(WideChar)])^ = 0) do
+        Dec(CharCount);
+      if CharCount > 0 then
+        Result := Utf16toUtf8(@fValue[0], CharCount)
+      else
+        Result := '';
+    end;
     1: Result := '<bytes>';
     2..5: Result := IntToStr(fValueInt);
   else
-    Result :='';
+    Result := '';
   end;
 
 end;
@@ -152,19 +163,24 @@ end;
 procedure TWMAFrame.SetAsString(const AValue: string);
 var
   w: unicodestring;
-  l: integer;
+  ByteLen, IntVal: integer;
 begin
   case DataType of
     0: begin
-        w:= UTF8ToUTF16(AValue);
-        l:= Length(w);
-        SetLength(fValue, l+2);
-        StrPCopy(@(fValue[0]),w);
-        fValue[l-2]:=#$00;
-        fValue[l-1]:=#$00;
+        w := UTF8ToUTF16(AValue);
+        ByteLen := Length(w) * SizeOf(WideChar);
+        SetLength(fValue, ByteLen + 2);
+        if ByteLen > 0 then
+          Move(w[1], fValue[0], ByteLen);
+        fValue[ByteLen] := #$00;
+        fValue[ByteLen + 1] := #$00;
       end;
     1: raise Exception.Create('Unsupported');
-    2..5: fValueInt := StrToInt(AValue);
+    2..5: begin
+            if not TryStrToInt(AValue, IntVal) then
+              IntVal := ExtractTrack(AValue);
+            fValueInt := IntVal;
+          end;
   else
     setlength(fValue,0);
   end;
@@ -173,15 +189,16 @@ end;
 
 procedure TWMAFrame.SetAsWideString(AValue: Widestring);
 var
-  l: Integer;
+  ByteLen: Integer;
 begin
  case DataType of
    0: Begin
-      l:=Length(AValue);
-      SetLength(fValue, l+2);
-      Move(AValue[1],fValue[0], l);
-      fValue[l-2]:=#$00;
-      fValue[l-1]:=#$00;
+      ByteLen := Length(AValue) * SizeOf(WideChar);
+      SetLength(fValue, ByteLen + 2);
+      if ByteLen > 0 then
+        Move(AValue[1], fValue[0], ByteLen);
+      fValue[ByteLen] := #$00;
+      fValue[ByteLen + 1] := #$00;
    end;
    1: raise Exception.Create('Unsupported');
    2..5: fValueInt := StrToInt(Utf16toUtf8(AValue));
@@ -191,14 +208,30 @@ end;
 function TWMAFrame.ReadFromStream(AStream: TStream;ExtInfo:pointer=nil): boolean;
 var
   DataLength: word;
+  CharCount: integer;
   tmpValue: array of ansichar;
 begin
+  Result := False;
+  if AStream.Position + 4 > AStream.Size then
+    Exit;
   DataLength := AStream.ReadWord;
+  if AStream.Position + DataLength + 4 > AStream.Size then
+    Exit;
   SetLength(tmpValue, DataLength);
-  AStream.Read(tmpValue[0], DataLength);
+  if DataLength > 0 then
+    AStream.ReadBuffer(tmpValue[0], DataLength);
   DataType := AStream.ReadWord;
-  ID := UTF16ToUTF8(@tmpValue[0], (DataLength div Sizeof(WideChar) -1));   //    get rid of string terminator
+  CharCount := DataLength div SizeOf(WideChar);
+  while (CharCount > 0) and (PWord(@tmpValue[(CharCount - 1) * SizeOf(WideChar)])^ = 0) do
+    Dec(CharCount);
+  if CharCount > 0 then
+    ID := UTF16ToUTF8(@tmpValue[0], CharCount)
+  else
+    ID := '';
+
   DataLength := AStream.ReadWord;
+  if AStream.Position + DataLength > AStream.Size then
+    Exit;
 
   case DataType of
     2: fValueInt := AStream.ReadDWord;
@@ -208,7 +241,8 @@ begin
     else
     begin
       SetLength(fValue, DataLength);
-      AStream.Read(fValue[0], DataLength);
+      if DataLength > 0 then
+        AStream.ReadBuffer(fValue[0], DataLength);
     end;
 
   end;
@@ -256,7 +290,7 @@ begin
       AStream.WriteWord(DataLength);
       if DataLength <> 0 then
         AStream.Write(fValue[0], DataLength);
-      Result := Result + DataLength;
+      Result := Result + SizeOf(Word) + DataLength;
     end;
  end;
 
