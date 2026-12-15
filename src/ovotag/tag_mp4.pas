@@ -49,7 +49,10 @@ type
   end;
 
   TMp4Tags = class(TTags)
+  private
+    procedure LoadLazyImage(Sender: TObject);
   public
+    SourceFileName: string;
     Function GetCommonTags: TCommonTags; override;
     procedure SetCommonTags(CommonTags: TCommonTags); override;
     function ReadFromStream(AStream: TStream;ExtInfo:pointer=nil): boolean; override;
@@ -256,38 +259,115 @@ end;
 
 { TMp4Tags }
 
+procedure TMp4Tags.LoadLazyImage(Sender: TObject);
+var
+  Img: TImageElement;
+  FS: TBaseStreamReader;
+begin
+  Img := TImageElement(Sender);
+  if (not Assigned(Img)) or (Img.SourceFileName = '') or (Img.SourceSize <= 0) then
+    Exit;
+  if not FileExists(Img.SourceFileName) then
+    Exit;
+  FS := TBaseStreamReader.Create(Img.SourceFileName, fmOpenRead or fmShareDenyNone);
+  try
+    if Img.SourceOffset + Img.SourceSize <= FS.Size then
+    begin
+      FS.Seek(Img.SourceOffset, soFromBeginning);
+      Img.Image.Size := 0;
+      Img.Image.CopyFrom(FS, Img.SourceSize);
+      Img.Image.Position := 0;
+    end;
+  finally
+    FS.Free;
+  end;
+  Img.SourceFileName := '';
+  Img.SourceOffset := 0;
+  Img.SourceSize := 0;
+end;
+
 function TMp4Tags.GetCommonTags: TCommonTags;
 var
-  tmpst: string;
-  xInt: Longint;
+  i: integer;
+  Frame: TFrameElement;
+  FID: string;
+  GenPrimary, GenFallback, DayStr, TrkFallback, TrknStr: string;
+  XInt: Longint;
 begin
-  Result:=inherited GetCommonTags;
-  result.Album:= GetFrameValue(#169+'alb');
-  result.Artist:= GetFrameValue(#169+'ART');
-  result.AlbumArtist:= GetFrameValue('aART');
-  if result.AlbumArtist = '' then
-    result.AlbumArtist := result.Artist;
-  result.Comment:= GetFrameValue(#169+'cmt');
-  result.Title:= GetFrameValue(#169+'nam');
-  result.Genre := '';
-  tmpst := GetFrameValue(#169+'gen');
-  if tmpst <> '' then
-     result.Genre:= ExtractGenre(tmpst, 0);
+  Result := inherited GetCommonTags;
+  GenPrimary := '';
+  GenFallback := '';
+  DayStr := '';
+  TrkFallback := '';
+  TrknStr := '';
 
-  if result.Genre = '' then
-    result.Genre:= ExtractGenre(GetFrameValue('gnre'), -1);
-
-  result.Year:= ExtractYear('',GetFrameValue(#169+'day'));
-  Result.TrackString := GetFrameValue(#169+'trk');
-  tmpst:= GetFrameValue('trkn');
-  if TryStrToInt(tmpst, Xint) and (Xint > 0) then
+  for i := 0 to Count - 1 do
   begin
-    result.track := Xint;
+    Frame := Frames[i];
+    FID := Frame.ID;
+    if Length(FID) <> 4 then
+      Continue;
+    if SameText(FID, #169+'alb') then
+    begin
+      if Result.Album = '' then Result.Album := Frame.AsString;
+    end
+    else if SameText(FID, #169+'ART') then
+    begin
+      if Result.Artist = '' then Result.Artist := Frame.AsString;
+    end
+    else if SameText(FID, 'aART') then
+    begin
+      if Result.AlbumArtist = '' then Result.AlbumArtist := Frame.AsString;
+    end
+    else if SameText(FID, #169+'cmt') then
+    begin
+      if Result.Comment = '' then Result.Comment := Frame.AsString;
+    end
+    else if SameText(FID, #169+'nam') then
+    begin
+      if Result.Title = '' then Result.Title := Frame.AsString;
+    end
+    else if SameText(FID, #169+'gen') then
+    begin
+      if GenPrimary = '' then GenPrimary := Frame.AsString;
+    end
+    else if SameText(FID, 'gnre') then
+    begin
+      if GenFallback = '' then GenFallback := Frame.AsString;
+    end
+    else if SameText(FID, #169+'day') then
+    begin
+      if DayStr = '' then DayStr := Frame.AsString;
+    end
+    else if SameText(FID, #169+'trk') then
+    begin
+      if TrkFallback = '' then TrkFallback := Frame.AsString;
+    end
+    else if SameText(FID, 'trkn') then
+    begin
+      if TrknStr = '' then TrknStr := Frame.AsString;
+    end;
+  end;
+
+  if Result.AlbumArtist = '' then
+    Result.AlbumArtist := Result.Artist;
+
+  Result.Genre := '';
+  if GenPrimary <> '' then
+    Result.Genre := ExtractGenre(GenPrimary, 0);
+  if Result.Genre = '' then
+    Result.Genre := ExtractGenre(GenFallback, -1);
+
+  Result.Year := ExtractYear('', DayStr);
+  Result.TrackString := TrkFallback;
+  if TryStrToInt(TrknStr, XInt) and (XInt > 0) then
+  begin
+    Result.Track := XInt;
     if Result.TrackString = '' then
-      Result.TrackString := IntToStr(Xint);
+      Result.TrackString := IntToStr(XInt);
   end
   else
-    result.track:= ExtractTrack(Result.TrackString);
+    Result.Track := ExtractTrack(Result.TrackString);
 
   Result.HasImage := ImageCount > 0;
 end;
@@ -365,12 +445,21 @@ begin
               TypeCode := SubFlags and $00ffffff;
               if TypeCode = 14 then
                 img.MIMEType := 'image/png'
-              else if TypeCode = 13 then
-                img.MIMEType := 'image/jpeg'
               else
                 img.MIMEType := 'image/jpeg';
-              img.Image.CopyFrom(AStream, PayloadLen);
-              img.Image.Position := 0;
+              if (SourceFileName <> '') and FileExists(SourceFileName) then
+              begin
+                img.SourceFileName := SourceFileName;
+                img.SourceOffset := SubPos + 16;
+                img.SourceSize := PayloadLen;
+                img.SourceTypeCode := TypeCode;
+                img.SetLazyLoader(@LoadLazyImage);
+              end
+              else
+              begin
+                img.Image.CopyFrom(AStream, PayloadLen);
+                img.Image.Position := 0;
+              end;
               AddImage(img);
             end;
           end

@@ -63,6 +63,7 @@ type
   public
     function Find(Name0: AtomName; Name1: AtomName; Name2: AtomName; Name3: AtomName): TMp4Atom;
     constructor Create(Stream: TStream); overload;
+    constructor Create(Stream: TStream; ForTagReading: boolean); overload;
     constructor Create; overload;
 
     destructor Destroy; override;
@@ -76,7 +77,8 @@ type
     Name: string;
     function Find(Name0: AtomName; Name1: AtomName; Name2: AtomName; Name3: AtomName): TMp4Atom;
     function FindAll(AName: AtomName; Recursive: boolean = False): TMp4AtomList;
-    constructor Create(Stream: TStream);
+    constructor Create(Stream: TStream); overload;
+    constructor Create(Stream: TStream; ForTagReading: boolean); overload;
     destructor Destroy; override;
   end;
 
@@ -108,19 +110,25 @@ implementation
 
 { TMp4Atom }
 const
-  containers: array [0..10] of string = (
-    'moov', 'udta', 'mdia', 'meta', 'ilst',
-    'stbl', 'minf', 'moof', 'traf', 'trak',
-    'stsd');
-
-  numContainers = 11;
-
-const
   AACFreq: array [0..15] of integer = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 1, 1, 1);
+
+function IsMp4Container(const AName: AtomName; ForTagReading: boolean): boolean; inline;
+begin
+  Result := (AName = 'moov') or (AName = 'udta') or (AName = 'mdia') or
+            (AName = 'meta') or (AName = 'ilst') or (AName = 'trak');
+  if (not Result) and (not ForTagReading) then
+    Result := (AName = 'stbl') or (AName = 'minf') or (AName = 'moof') or
+              (AName = 'traf') or (AName = 'stsd');
+end;
 
 { TMP4AtomList }
 
 constructor TMP4AtomList.Create(Stream: TStream);
+begin
+  Create(Stream, False);
+end;
+
+constructor TMP4AtomList.Create(Stream: TStream; ForTagReading: boolean);
 var
   end_: int64;
   Atom: TMp4Atom;
@@ -130,9 +138,9 @@ begin
   Stream.Seek(0, soFromBeginning);
   while Stream.Position + 8 <= end_ do
     begin
-      Atom := TMp4Atom.Create(Stream);
+      Atom := TMp4Atom.Create(Stream, ForTagReading);
       Add(Atom);
-      if Atom.AtomLength = 0 then
+      if (Atom.AtomLength = 0) or (ForTagReading and (Atom.Name = 'moov')) then
         Break;
     end;
 end;
@@ -203,10 +211,14 @@ end;
 
 
 constructor TMp4Atom.Create(Stream: TStream);
+begin
+  Create(Stream, False);
+end;
+
+constructor TMp4Atom.Create(Stream: TStream; ForTagReading: boolean);
 var
   Header: RAtomHeader;
   Transferred: integer;
-  i: integer;
   Child: TMp4Atom;
   longLength: int64;
 begin
@@ -247,24 +259,23 @@ begin
   Name := Header.Name;
   children := TMP4AtomList.Create;
 
-  for i := 0 to numContainers - 1 do
-    if (Name = containers[i]) then
-      begin
-        if (Name = 'meta') then
-          stream.seek(4, soFromCurrent)
-        else if (Name = 'stsd') then
-          stream.seek(8, soFromCurrent);
+  if IsMp4Container(Header.Name, ForTagReading) then
+    begin
+      if (Header.Name = 'meta') then
+        stream.seek(4, soFromCurrent)
+      else if (Header.Name = 'stsd') then
+        stream.seek(8, soFromCurrent);
 
-        while (Stream.Position < offset + AtomLength) and (Stream.Position < Stream.Size) do
-          begin
-            child := TMP4Atom.Create(Stream);
-            children.Add(child);
-            if (child.AtomLength = 0) then
-              Break;
-          end;
-        stream.seek(offset + AtomLength, soFromBeginning);
-        exit;
-      end;
+      while (Stream.Position < offset + AtomLength) and (Stream.Position < Stream.Size) do
+        begin
+          child := TMP4Atom.Create(Stream, ForTagReading);
+          children.Add(child);
+          if (child.AtomLength = 0) then
+            Break;
+        end;
+      stream.seek(offset + AtomLength, soFromBeginning);
+      exit;
+    end;
 
   stream.seek(offset + AtomLength, soFromBeginning);
 end;
@@ -413,7 +424,7 @@ begin
     case fKind of
       skMp4:
       begin
-        AtomList := TMP4AtomList.Create(fStream);
+        AtomList := TMP4AtomList.Create(fStream, True);
         try
           Result := False;
           moov := AtomList.Find('moov', EmptyAtom, EmptyAtom, EmptyAtom);
@@ -459,6 +470,7 @@ begin
               if Assigned(ilst) then
                 begin
                   fTags := TMp4Tags.Create;
+                  fTags.SourceFileName := FileName;
                   fTags.ReadFromStream(fStream, ilst);
                   Result := True;
                 end;

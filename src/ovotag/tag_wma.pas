@@ -61,20 +61,57 @@ implementation
 uses CommonFunctions, Lazutf8;
 
 function TWMATags.GetCommonTags: TCommonTags;
+var
+  i: integer;
+  Frame: TFrameElement;
+  FID: string;
 begin
-  Result:=inherited GetCommonTags;
+  Result := inherited GetCommonTags;
 
-  Result.Album := GetFrameValue('WM/ALBUMTITLE');
-  Result.AlbumArtist := GetFrameValue('WM/ALBUMARTIST');
-  Result.Artist := GetFrameValue('AUTHOR');
-  Result.Comment := GetFrameValue('WM/DESCRIPTION');
-  Result.Genre := GetFrameValue('WM/GENRE');
-  Result.Title := GetFrameValue('TITLE');
-  Result.Track := ExtractTrack(GetFrameValue('WM/TRACKNUMBER'));
-  Result.TrackString := GetFrameValue('WM/TRACKNUMBER');
-  Result.Year := GetFrameValue('WM/YEAR');
+  for i := 0 to Count - 1 do
+  begin
+    Frame := Frames[i];
+    FID := Frame.ID;
+    if SameText(FID, 'WM/ALBUMTITLE') then
+    begin
+      if Result.Album = '' then Result.Album := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/ALBUMARTIST') then
+    begin
+      if Result.AlbumArtist = '' then Result.AlbumArtist := Frame.AsString;
+    end
+    else if SameText(FID, 'AUTHOR') then
+    begin
+      if Result.Artist = '' then Result.Artist := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/DESCRIPTION') then
+    begin
+      if Result.Comment = '' then Result.Comment := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/GENRE') then
+    begin
+      if Result.Genre = '' then Result.Genre := Frame.AsString;
+    end
+    else if SameText(FID, 'TITLE') then
+    begin
+      if Result.Title = '' then Result.Title := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/TRACKNUMBER') then
+    begin
+      if Result.TrackString = '' then
+      begin
+        Result.TrackString := Frame.AsString;
+        Result.Track := ExtractTrack(Result.TrackString);
+      end;
+    end
+    else if SameText(FID, 'WM/YEAR') then
+    begin
+      if Result.Year = '' then Result.Year := Frame.AsString;
+    end;
+  end;
+
   if Result.AlbumArtist = '' then
-     Result.AlbumArtist := Result.Artist;
+    Result.AlbumArtist := Result.Artist;
 end;
 
 procedure TWMATags.SetCommonTags(CommonTags: TCommonTags);

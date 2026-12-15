@@ -194,19 +194,18 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function ValidFrameAt(const Index: word; Data: array of byte): boolean;
+function ValidFrameAt(const Index: word; const Data: array of byte): boolean;
 var
   HeaderData: array [1..4] of byte;
 begin
   { Check for frame at given position }
+  if (Data[Index] <> $FF) or ((Data[Index + 1] and $E0) <> $E0) then
+    Exit(False);
   HeaderData[1] := Data[Index];
   HeaderData[2] := Data[Index + 1];
   HeaderData[3] := Data[Index + 2];
   HeaderData[4] := Data[Index + 3];
-  if IsFrameHeader(HeaderData) then
-    Result := True
-  else
-    Result := False;
+  Result := IsFrameHeader(HeaderData);
 end;
 
 { --------------------------------------------------------------------------- }
@@ -267,7 +266,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function IsXing(const Index: word; Data: array of byte): boolean;
+function IsXing(const Index: word; const Data: array of byte): boolean;
 begin
   { Get true if Xing encoder }
   Result :=
@@ -277,7 +276,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function GetXingInfo(const Index: word; Data: array of byte): VBRData;
+function GetXingInfo(const Index: word; const Data: array of byte): VBRData;
 begin
   { Extract Xing VBR info at given position }
   FillChar(Result, SizeOf(Result), 0);
@@ -298,7 +297,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function GetFhGInfo(const Index: word; Data: array of byte): VBRData;
+function GetFhGInfo(const Index: word; const Data: array of byte): VBRData;
 begin
   { Extract FhG VBR info at given position }
   FillChar(Result, SizeOf(Result), 0);
@@ -314,7 +313,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function FindVBR(const Index: word; Data: array of byte): VBRData;
+function FindVBR(const Index: word; const Data: array of byte): VBRData;
 var
   HeaderKind: array[1..4] of ansichar;
 begin
@@ -355,30 +354,28 @@ var
 begin
   { Search for valid frame }
   FillChar(Result, SizeOf(Result), 0);
-  Move(Data, HeaderData, SizeOf(HeaderData));
   for Iterator := 0 to SizeOf(Data) - MAX_MPEG_FRAME_LENGTH do
   begin
-    { Decode data if frame header found }
-    if IsFrameHeader(HeaderData) then
+    if (Data[Iterator] = $FF) and ((Data[Iterator + 1] and $E0) = $E0) then
     begin
-      DecodeHeader(HeaderData, Result);
-      { Check for next frame and try to find VBR header }
-      VBRIdx := Iterator + GetFrameLength(Result);
-      if (VBRIdx < SizeOf(Data)) and ValidFrameAt(VBRIdx, Data) then
+      Move(Data[Iterator], HeaderData[1], SizeOf(HeaderData));
+      { Decode data if frame header found }
+      if IsFrameHeader(HeaderData) then
       begin
-        Result.Found := True;
-        Result.Position := Iterator;
-        Result.Size := GetFrameLength(Result);
-        Result.Xing := IsXing(Iterator + SizeOf(HeaderData), Data);
-        VBR := FindVBR(Iterator + GetVBRDeviation(Result), Data);
-        break;
+        DecodeHeader(HeaderData, Result);
+        { Check for next frame and try to find VBR header }
+        VBRIdx := Iterator + GetFrameLength(Result);
+        if (VBRIdx < SizeOf(Data)) and ValidFrameAt(VBRIdx, Data) then
+        begin
+          Result.Found := True;
+          Result.Position := Iterator;
+          Result.Size := GetFrameLength(Result);
+          Result.Xing := IsXing(Iterator + SizeOf(HeaderData), Data);
+          VBR := FindVBR(Iterator + GetVBRDeviation(Result), Data);
+          break;
+        end;
       end;
     end;
-    { Prepare next data block }
-    HeaderData[1] := HeaderData[2];
-    HeaderData[2] := HeaderData[3];
-    HeaderData[3] := HeaderData[4];
-    HeaderData[4] := Data[Iterator + SizeOf(HeaderData)];
   end;
 end;
 

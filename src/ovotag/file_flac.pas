@@ -109,12 +109,15 @@ var
   BlockLength: integer;
   BlockType: integer;
   BlockStart: int64;
+  CommentBuf: TBytes;
+  CommentMem: TReadOnlyMemoryStream;
   dur: int64;
 begin
   Result := inherited LoadFromFile(AFileName);
   fStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
   try
-    fStream.Read(Header, sizeof(Header));
+    if fStream.Read(Header, sizeof(Header)) <> sizeof(Header) then
+      exit;
     if Header.Marker <> FLAC_IDENTIFIER then
       exit;
     with Header do
@@ -138,19 +141,32 @@ begin
         BlockLength := (BlockHeader[2] shl 16) or (BlockHeader[3] shl 8) or
           (BlockHeader[4]);
         BlockStart := fStream.Position;
+        if (BlockLength < 0) or (BlockStart + BlockLength > fStream.Size) then
+          Break;
         case BlockType of
           BLOCK_TYPE_VORBIS_COMMENT:
           begin
             if not assigned(fTags) then
-               ftags := TVorbisTags.Create;
-            ftags.ReadFromStream(fStream);
+              ftags := TVorbisTags.Create;
+            if BlockLength > 0 then
+            begin
+              SetLength(CommentBuf, BlockLength);
+              fStream.ReadBuffer(CommentBuf[0], BlockLength);
+              CommentMem := TReadOnlyMemoryStream.Create(@CommentBuf[0], BlockLength);
+              try
+                ftags.ReadFromStream(CommentMem);
+              finally
+                CommentMem.Free;
+              end;
+            end;
             fStream.Seek(BlockStart + BlockLength, soFromBeginning);
           end;
           BLOCK_TYPE_PICTURE:
           begin
             if not assigned(fTags) then
-               ftags := TVorbisTags.Create;
-            ftags.ReadImageFromStream(fStream);
+              ftags := TVorbisTags.Create;
+            if BlockLength > 0 then
+              ftags.AddLazyFlacPicture(FileName, BlockStart, BlockLength);
             fStream.Seek(BlockStart + BlockLength, soFromBeginning);
           end;
 

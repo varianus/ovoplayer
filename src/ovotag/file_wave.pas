@@ -111,7 +111,7 @@ end;
 
 function TWaveReader.LoadFromFile(AFileName: Tfilename): boolean;
 var
-  fStream: TFileStream;
+  fStream: TBaseStreamReader;
   WaveH: WAVHeader;
   Chunk, SubChunk: ChunkHeader;
   ChunkStart, NextPos, ListEnd, SubStart, SubNext: int64;
@@ -119,7 +119,8 @@ var
   ListType: array [1..4] of ansichar;
   InfoTags: TVorbisTags;
   ID3Tags: TID3Tags;
-  ID3Mem: TMemoryStream;
+  ID3Buf: array of byte;
+  ID3Mem: TReadOnlyMemoryStream;
   InfoBuf: array of ansichar;
   InfoStr, MappedKey: string;
   InfoFrame: TVorbisFrame;
@@ -130,7 +131,7 @@ begin
   Initialize(fmt);
   DataPos := 0;
   SampleNumber := 0;
-  fStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyNone);
+  fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
   try
     fFileSize := fStream.Size;
     if fStream.Read(WaveH, SizeOf(WaveH)) = SizeOf(WaveH) then
@@ -161,20 +162,27 @@ begin
           end
           else if ((Chunk.ChunkName = 'id3 ') or (Chunk.ChunkName = 'ID3 ')) and (Chunk.ChunkSize >= 10) then
           begin
-            ID3Mem := TMemoryStream.Create;
-            try
-              ID3Mem.CopyFrom(fStream, Chunk.ChunkSize);
-              ID3Mem.Position := 0;
-              ID3Tags := TID3Tags.Create;
-              if ID3Tags.ReadFromStream(ID3Mem) then
-              begin
-                FreeAndNil(fTags);
-                fTags := ID3Tags;
-              end
-              else
-                ID3Tags.Free;
-            finally
-              ID3Mem.Free;
+            ToRead := Chunk.ChunkSize;
+            if ChunkStart + Int64(ToRead) > fFileSize then
+              ToRead := Cardinal(fFileSize - ChunkStart);
+            if ToRead >= 10 then
+            begin
+              SetLength(ID3Buf, ToRead);
+              fStream.ReadBuffer(ID3Buf[0], ToRead);
+              ID3Mem := TReadOnlyMemoryStream.Create(@ID3Buf[0], ToRead);
+              try
+                ID3Tags := TID3Tags.Create;
+                if ID3Tags.ReadFromStream(ID3Mem) then
+                begin
+                  FreeAndNil(fTags);
+                  fTags := ID3Tags;
+                end
+                else
+                  ID3Tags.Free;
+              finally
+                ID3Mem.Free;
+                SetLength(ID3Buf, 0);
+              end;
             end;
           end
           else if (Chunk.ChunkName = 'LIST') and (Chunk.ChunkSize >= 4) then

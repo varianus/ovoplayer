@@ -40,7 +40,7 @@ type
     fBitRate: integer;
     FSamples: int64;
     function FGetChannelMode: string;
-    function GetSamples(const Source: TFileStream): int64;
+    function GetSamples(const Source: TBaseStreamReader): int64;
   protected
     function GetDuration: int64; override;
     function GetTags: TTags; override;
@@ -398,8 +398,8 @@ end;
 
 function TOpusReader.SaveToFile(AFileName: Tfilename): boolean;
 var
-  SourceStream: TFileStream;
-  DestStream: TFileStream;
+  SourceStream: TBaseStreamReader;
+  DestStream: TBaseStreamReader;
   CommentMem: TMemoryStream;
   Page0Header, AudioHdr: TOggHeader;
   Page0Lacing, Page0Payload, CommentPacket, NewTagPacket: TBytes;
@@ -420,14 +420,14 @@ begin
   else
     TargetWriteName := AFileName;
 
-  SourceStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyNone);
+  SourceStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
   DestStream := nil;
   try
     if not ExtractOpusHeaderPackets(SourceStream, Page0Header, Page0Lacing, Page0Payload,
       CommentPacket, AudioStartOffset) then
       Exit;
 
-    DestStream := TFileStream.Create(TargetWriteName, fmCreate or fmOpenReadWrite or
+    DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or
       fmShareDenyNone);
 
     DestStream.WriteBuffer(Page0Header, SizeOf(Page0Header));
@@ -513,49 +513,64 @@ begin
   end;
 end;
 
-function TOpusReader.GetSamples(const Source: TFileStream): int64;
+function TOpusReader.GetSamples(const Source: TBaseStreamReader): int64;
+const
+  CHUNK_SIZE = 16384;
 var
-  Index, Iterator: integer;
-  DataIndex: int64;
-  Data: array [0..250] of char;
+  ChunkEnd, DataIndex: int64;
+  ToRead, BytesRead, Iterator, Attempt: integer;
+  Data: array [0..CHUNK_SIZE - 1] of char;
   Header: TOggHeader;
 begin
   { Get total number of samples }
   Result := 0;
-  for Index := 1 to 50 do
+  ChunkEnd := Source.Size;
+  for Attempt := 1 to 5 do
   begin
-    DataIndex := Source.Size - (SizeOf(Data) - 10) * Index - 10;
-    if DataIndex < 0 then
+    if ChunkEnd <= 0 then
+      Break;
+    if ChunkEnd > CHUNK_SIZE then
+      DataIndex := ChunkEnd - CHUNK_SIZE
+    else
       DataIndex := 0;
+    ToRead := Integer(ChunkEnd - DataIndex);
+    if ToRead < SizeOf(Header) then
+      Break;
     Source.Seek(DataIndex, soFromBeginning);
-    Source.Read(Data, SizeOf(Data));
-    { Get number of PCM samples from last Opus packet header }
-    for Iterator := SizeOf(Data) - 10 downto 0 do
-      if Data[Iterator] + Data[Iterator + 1] + Data[Iterator + 2] + Data[Iterator + 3] = OPUS_IDENTIFIER then
+    BytesRead := Source.Read(Data[0], ToRead);
+    if BytesRead < SizeOf(Header) then
+      Break;
+    for Iterator := BytesRead - SizeOf(Header) downto 0 do
+      if (Data[Iterator] = 'O') and (Data[Iterator + 1] = 'g') and
+         (Data[Iterator + 2] = 'g') and (Data[Iterator + 3] = 'S') and
+         (Data[Iterator + 4] = #0) then
       begin
-        Source.Seek(DataIndex + Iterator, soFromBeginning);
-        Source.Read(Header, SizeOf(Header));
-        Result := Header.absolute_granule_position;
-        exit;
+        Move(Data[Iterator], Header, SizeOf(Header));
+        if Header.absolute_granule_position >= 0 then
+        begin
+          Result := Header.absolute_granule_position;
+          Exit;
+        end;
       end;
     if DataIndex = 0 then
       Break;
+    ChunkEnd := DataIndex + SizeOf(Header) - 1;
   end;
 end;
 
 function TOpusReader.LoadFromFile(AFileName: Tfilename): boolean;
 var
-  fStream: TFileStream;
+  fStream: TBaseStreamReader;
   Page0Header: TOggHeader;
   Page0Lacing, Page0Payload, CommentPacket: TBytes;
   BlockHeader: OpusHeader;
   TagHeader: OpusTag;
   AudioStartOffset: int64;
-  CommentStream: TMemoryStream;
+  CommentStream: TReadOnlyMemoryStream;
   durMs: int64;
 begin
   Result := inherited LoadFromFile(AFileName);
-  fStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyNone);
+  fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
   try
     if not ExtractOpusHeaderPackets(fStream, Page0Header, Page0Lacing, Page0Payload,
       CommentPacket, AudioStartOffset) then
@@ -576,16 +591,16 @@ begin
     if TagHeader.ID <> OPUS_TAG_ID then
       exit;
 
-    CommentStream := TMemoryStream.Create;
-    try
-      if Length(CommentPacket) > SizeOf(TagHeader) then
-        CommentStream.WriteBuffer(CommentPacket[SizeOf(TagHeader)],
-          Length(CommentPacket) - SizeOf(TagHeader));
-      CommentStream.Position := 0;
-      ftags := TVorbisTags.Create;
-      ftags.ReadFromStream(CommentStream);
-    finally
-      CommentStream.Free;
+    ftags := TVorbisTags.Create;
+    if Length(CommentPacket) > SizeOf(TagHeader) then
+    begin
+      CommentStream := TReadOnlyMemoryStream.Create(@CommentPacket[SizeOf(TagHeader)],
+        Length(CommentPacket) - SizeOf(TagHeader));
+      try
+        ftags.ReadFromStream(CommentStream);
+      finally
+        CommentStream.Free;
+      end;
     end;
 
     FSamples := GetSamples(fStream);

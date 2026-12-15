@@ -84,7 +84,7 @@ type
     fPadding: Integer;
     fTotalSize: DWORD;
     procedure DecodeFrameToImage(Frame: TID3Frame; Image: TImageElement);
-    function GetBestMatch(Index1, Index2: integer; NewFrame: boolean): string;
+    procedure LoadLazyImage(Sender: TObject);
     function GetRealSize: DWord;
     function ImportFromID3V1(AStream: TStream): boolean;
     function IsValid(ID: string): boolean;
@@ -164,12 +164,13 @@ const
 
   { TID3Tags }
 
-function TID3Tags.GetBestMatch(Index1, Index2: integer; NewFrame: boolean): string;
+procedure TID3Tags.LoadLazyImage(Sender: TObject);
+var
+  Img: TImageElement;
 begin
-  Result := GetFrameValue(ID3V2_KNOWNFRAME[Index1, NewFrame]);
-  if Result = '' then
-    Result := GetFrameValue(ID3V2_KNOWNFRAME[Index2, NewFrame]);
-
+  Img := TImageElement(Sender);
+  if Assigned(Img) and (Img.FrameRef is TID3Frame) then
+    DecodeFrameToImage(TID3Frame(Img.FrameRef), Img);
 end;
 
 function TID3Tags.GetRealSize: DWord;
@@ -302,7 +303,10 @@ begin
   Result := False;
   if Version < TAG_VERSION_2_3 then
   begin
-    AStream.Read(HeaderOld, SizeOf(HeaderOld));
+    if AStream.Read(HeaderOld, SizeOf(HeaderOld)) <> SizeOf(HeaderOld) then
+      Exit;
+    if HeaderOld.ID[0] = #0 then
+      Exit;
     ID    := string(HeaderOld.ID);
     Flags := 0;
     if not IsValid(ID) then
@@ -311,7 +315,10 @@ begin
   end
   else
   begin
-    AStream.Read(Header, 10);
+    if AStream.Read(Header, 10) <> 10 then
+      Exit;
+    if Header.ID[0] = #0 then
+      Exit;
     id := string(Header.ID);
     if not IsValid(ID) then
       exit; // Corruption protection
@@ -331,39 +338,122 @@ function TID3Tags.GetCommonTags: TCommonTags;
 var
   UseOldTag: boolean;
   i: integer;
-  CommID, CommVal: string;
+  Frame: TFrameElement;
+  FID: string;
+  ArtistPrimary, ArtistFallback: string;
+  TitlePrimary, TitleFallback: string;
+  AlbumPrimary, AlbumFallback: string;
+  YearPrimary, YearFallback: string;
+  AlbumArtistVal, TrackStr, GenreStr: string;
+  CommEmptyDesc, CommAny, CommFallback: string;
+  HasEmptyDescComm: boolean;
 begin
   Result := inherited GetCommonTags;
   UseOldTag := (Version <= TAG_VERSION_2_2) and not FromV1;
 
-  Result.Artist := GetBestMatch(2, 14, UseOldTag);
-  Result.Title  := GetBestMatch(1, 15, UseOldTag);
-  Result.Album  := GetBestMatch(3, 16, UseOldTag);
-  Result.Year   := GetBestMatch(13, 5, UseOldTag);
-  Result.AlbumArtist := GetContent(GetFrameValue(ID3V2_KNOWNFRAME[18, UseOldTag]), Result.Artist);
-  Result.Track  := ExtractTrack(GetFrameValue(ID3V2_KNOWNFRAME[4, UseOldTag]));
-  Result.TrackString := GetFrameValue(ID3V2_KNOWNFRAME[4, UseOldTag]);
+  ArtistPrimary := ''; ArtistFallback := '';
+  TitlePrimary := ''; TitleFallback := '';
+  AlbumPrimary := ''; AlbumFallback := '';
+  YearPrimary := ''; YearFallback := '';
+  AlbumArtistVal := ''; TrackStr := ''; GenreStr := '';
+  CommEmptyDesc := ''; CommAny := ''; CommFallback := '';
+  HasEmptyDescComm := False;
 
-  CommID := ID3V2_KNOWNFRAME[7, UseOldTag];
-  Result.Comment := '';
   for i := 0 to Count - 1 do
-    if (AnsiCompareText(Frames[i].ID, CommID) = 0) and (Frames[i] is TID3FrameComment) then
+  begin
+    Frame := Frames[i];
+    FID := Frame.ID;
+    if SameText(FID, ID3V2_KNOWNFRAME[2, UseOldTag]) then
     begin
-      CommVal := Frames[i].AsString;
-      if TID3FrameComment(Frames[i]).Description = '' then
+      if ArtistPrimary = '' then ArtistPrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[14, UseOldTag]) then
+    begin
+      if ArtistFallback = '' then ArtistFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[1, UseOldTag]) then
+    begin
+      if TitlePrimary = '' then TitlePrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[15, UseOldTag]) then
+    begin
+      if TitleFallback = '' then TitleFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[3, UseOldTag]) then
+    begin
+      if AlbumPrimary = '' then AlbumPrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[16, UseOldTag]) then
+    begin
+      if AlbumFallback = '' then AlbumFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[13, UseOldTag]) then
+    begin
+      if YearPrimary = '' then YearPrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[5, UseOldTag]) then
+    begin
+      if YearFallback = '' then YearFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[18, UseOldTag]) then
+    begin
+      if AlbumArtistVal = '' then AlbumArtistVal := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[4, UseOldTag]) then
+    begin
+      if TrackStr = '' then TrackStr := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[6, UseOldTag]) then
+    begin
+      if GenreStr = '' then GenreStr := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[7, UseOldTag]) then
+    begin
+      if Frame is TID3FrameComment then
       begin
-        Result.Comment := CommVal;
-        Break;
+        if not HasEmptyDescComm then
+        begin
+          if CommAny = '' then
+          begin
+            CommAny := Frame.AsString;
+            if TID3FrameComment(Frame).Description = '' then
+            begin
+              CommEmptyDesc := CommAny;
+              HasEmptyDescComm := True;
+            end;
+          end
+          else
+          begin
+            if TID3FrameComment(Frame).Description = '' then
+            begin
+              CommEmptyDesc := Frame.AsString;
+              HasEmptyDescComm := True;
+            end;
+          end;
+        end;
       end
-      else if Result.Comment = '' then
-        Result.Comment := CommVal;
+      else if CommFallback = '' then
+        CommFallback := Frame.AsString;
     end;
-  if Result.Comment = '' then
-    Result.Comment := GetFrameValue(CommID);
+  end;
 
-  Result.Genre    := ExtractGenre(GetFrameValue(ID3V2_KNOWNFRAME[6, UseOldTag]));
+  Result.Artist := GetContent(ArtistPrimary, ArtistFallback);
+  Result.Title  := GetContent(TitlePrimary, TitleFallback);
+  Result.Album  := GetContent(AlbumPrimary, AlbumFallback);
+  Result.Year   := GetContent(YearPrimary, YearFallback);
+  Result.AlbumArtist := GetContent(AlbumArtistVal, Result.Artist);
+  Result.TrackString := TrackStr;
+  Result.Track  := ExtractTrack(TrackStr);
+
+  if HasEmptyDescComm then
+    Result.Comment := CommEmptyDesc
+  else if CommAny <> '' then
+    Result.Comment := CommAny
+  else
+    Result.Comment := CommFallback;
+
+  Result.Genre    := ExtractGenre(GenreStr);
   Result.HasImage := ImageCount > 0;
-
 end;
 
 procedure TID3Tags.SetCommonTags(CommonTags: TCommonTags);
@@ -603,6 +693,22 @@ begin
         TagStream := UnsyncStream;
         TagEnd := outLen;
       end
+      else if not (AStream is TCustomMemoryStream) then
+      begin
+        outLen := fTotalSize;
+        if Int64(outLen) > AStream.Size - AStream.Position then
+          outLen := DWord(AStream.Size - AStream.Position);
+        if outLen > 0 then
+        begin
+          SetLength(RawBuf, outLen);
+          AStream.ReadBuffer(RawBuf[0], outLen);
+          UnsyncStream := TMemoryStream(TReadOnlyMemoryStream.Create(@RawBuf[0], outLen));
+          TagStream := UnsyncStream;
+          TagEnd := outLen;
+        end
+        else
+          TagEnd := 0;
+      end
       else
         TagEnd := AStream.Position + fTotalSize;
 
@@ -642,7 +748,9 @@ begin
           if (Frame.ID = 'APIC') or (Frame.ID = 'PIC') then
           begin
             image := TImageElement.Create;
-            DecodeFrameToImage(Frame, Image);
+            image.ID := Frame.ID;
+            image.FrameRef := Frame;
+            image.SetLazyLoader(@LoadLazyImage);
             AddImage(Image);
           end;
         end

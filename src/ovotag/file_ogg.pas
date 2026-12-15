@@ -362,12 +362,12 @@ end;
 
 function ExtractVorbisHeaderPackets(Stream: TStream; out Page0Header: TOggHeader;
   out Page0Lacing, Page0Payload, CommentPacket, SetupPacket: TBytes;
-  out AudioStartOffset: int64): boolean;
+  out AudioStartOffset: int64; NeedSetupPacket: boolean = True): boolean;
 var
   PageHdr: TOggHeader;
   Lacing, Payload: TBytes;
   PktMem: TMemoryStream;
-  Collected, i, pOff, Seg: integer;
+  TargetPackets, Collected, i, pOff, Seg: integer;
 begin
   Result := False;
   Stream.Seek(0, soFromBeginning);
@@ -377,10 +377,14 @@ begin
   AudioStartOffset := Stream.Position;
   SetLength(CommentPacket, 0);
   SetLength(SetupPacket, 0);
+  if NeedSetupPacket then
+    TargetPackets := 2
+  else
+    TargetPackets := 1;
   Collected := 0;
   PktMem := TMemoryStream.Create;
   try
-    while (Collected < 2) and (Stream.Position < Stream.Size) do
+    while (Collected < TargetPackets) and (Stream.Position < Stream.Size) do
     begin
       if not ReadOggPage(Stream, PageHdr, Lacing, Payload) then
         Break;
@@ -401,6 +405,8 @@ begin
             SetLength(CommentPacket, PktMem.Size);
             if PktMem.Size > 0 then
               Move(PktMem.Memory^, CommentPacket[0], PktMem.Size);
+            if TargetPackets = 1 then
+              Break;
           end
           else if Collected = 2 then
           begin
@@ -557,32 +563,47 @@ begin
 end;
 
 function TOGGReader.GetSamples(const Source: TBaseStreamReader): int64;
+const
+  CHUNK_SIZE = 16384;
 var
-  Index, Iterator: integer;
-  DataIndex: int64;
-  Data: array [0..250] of char;
+  ChunkEnd, DataIndex: int64;
+  ToRead, BytesRead, Iterator, Attempt: integer;
+  Data: array [0..CHUNK_SIZE - 1] of char;
   Header: TOggHeader;
 begin
   { Get total number of samples }
   Result := 0;
-  for Index := 1 to 50 do
+  ChunkEnd := Source.Size;
+  for Attempt := 1 to 5 do
   begin
-    DataIndex := Source.Size - (SizeOf(Data) - 10) * Index - 10;
-    if DataIndex < 0 then
+    if ChunkEnd <= 0 then
+      Break;
+    if ChunkEnd > CHUNK_SIZE then
+      DataIndex := ChunkEnd - CHUNK_SIZE
+    else
       DataIndex := 0;
+    ToRead := Integer(ChunkEnd - DataIndex);
+    if ToRead < SizeOf(Header) then
+      Break;
     Source.Seek(DataIndex, soFromBeginning);
-    Source.Read(Data, SizeOf(Data));
-    { Get number of PCM samples from last Ogg packet header }
-    for Iterator := SizeOf(Data) - 10 downto 0 do
-      if Data[Iterator] + Data[Iterator + 1] + Data[Iterator + 2] + Data[Iterator + 3] = OGG_IDENTIFIER then
+    BytesRead := Source.Read(Data[0], ToRead);
+    if BytesRead < SizeOf(Header) then
+      Break;
+    for Iterator := BytesRead - SizeOf(Header) downto 0 do
+      if (Data[Iterator] = 'O') and (Data[Iterator + 1] = 'g') and
+         (Data[Iterator + 2] = 'g') and (Data[Iterator + 3] = 'S') and
+         (Data[Iterator + 4] = #0) then
       begin
-        Source.Seek(DataIndex + Iterator, soFromBeginning);
-        Source.Read(Header, SizeOf(Header));
-        Result := Header.absolute_granule_position;
-        exit;
+        Move(Data[Iterator], Header, SizeOf(Header));
+        if Header.absolute_granule_position >= 0 then
+        begin
+          Result := Header.absolute_granule_position;
+          Exit;
+        end;
       end;
     if DataIndex = 0 then
       Break;
+    ChunkEnd := DataIndex + SizeOf(Header) - 1;
   end;
 end;
 
@@ -594,13 +615,13 @@ var
   BlockHeader: VorbisHeader;
   TagHeader: VorbisTag;
   AudioStartOffset: int64;
-  CommentStream: TMemoryStream;
+  CommentStream: TReadOnlyMemoryStream;
 begin
   Result := inherited LoadFromFile(AFileName);
   fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
   try
     if not ExtractVorbisHeaderPackets(fStream, Page0Header, Page0Lacing, Page0Payload,
-      CommentPacket, SetupPacket, AudioStartOffset) then
+      CommentPacket, SetupPacket, AudioStartOffset, False) then
       exit;
 
     if Length(Page0Payload) < SizeOf(BlockHeader) then
@@ -619,16 +640,16 @@ begin
     if TagHeader.ID <> VORBIS_TAG_ID then
       exit;
 
-    CommentStream := TMemoryStream.Create;
-    try
-      if Length(CommentPacket) > SizeOf(TagHeader) then
-        CommentStream.WriteBuffer(CommentPacket[SizeOf(TagHeader)],
-          Length(CommentPacket) - SizeOf(TagHeader));
-      CommentStream.Position := 0;
-      ftags := TVorbisTags.Create;
-      ftags.ReadFromStream(CommentStream);
-    finally
-      CommentStream.Free;
+    ftags := TVorbisTags.Create;
+    if Length(CommentPacket) > SizeOf(TagHeader) then
+    begin
+      CommentStream := TReadOnlyMemoryStream.Create(@CommentPacket[SizeOf(TagHeader)],
+        Length(CommentPacket) - SizeOf(TagHeader));
+      try
+        ftags.ReadFromStream(CommentStream);
+      finally
+        CommentStream.Free;
+      end;
     end;
 
     FSamples := GetSamples(fStream);

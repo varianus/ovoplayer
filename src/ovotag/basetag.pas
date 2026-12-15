@@ -23,7 +23,7 @@ unit basetag;
 interface
 
 uses
-  Classes, SysUtils, contnrs;
+  Classes, SysUtils, contnrs, bufstream;
 
 type
   TMediaProperty = Record
@@ -96,6 +96,9 @@ type
   private
     FFrameRef: TFrameElement;
     FImage: TStream;
+    FLoaded: boolean;
+    FOnLoadImage: TNotifyEvent;
+    function GetImage: TStream;
     procedure SetFrameRef(AValue: TFrameElement);
     procedure SetImage(AValue: TStream);
   protected
@@ -105,13 +108,19 @@ type
     Description: String;
     MIMEType: String;
     PictureType: Integer;
+    SourceFileName: String;
+    SourceOffset: int64;
+    SourceSize: int64;
+    SourceTypeCode: DWord;
 
     constructor Create; override;
     destructor Destroy; override;
+    procedure EnsureLoaded;
+    procedure SetLazyLoader(ALoader: TNotifyEvent);
     function ReadFromStream(AStream:TStream; ExtInfo:pointer=nil):boolean; override;
     function WriteToStream(AStream:TStream):DWord; override;
     Property FrameRef: TFrameElement read FFrameRef write SetFrameRef;
-    Property Image: TStream read FImage write SetImage;
+    Property Image: TStream read GetImage write SetImage;
   end;
 
   { TTags }
@@ -150,7 +159,15 @@ type
 
   end;
 
-  TBaseStreamReader = TFileStream;
+  TBaseStreamReader = TBufferedFileStream;
+
+  { TReadOnlyMemoryStream }
+
+  TReadOnlyMemoryStream = class(TCustomMemoryStream)
+  public
+    constructor Create(APtr: Pointer; ASize: PtrInt);
+    function Write(const Buffer; Count: Longint): Longint; override;
+  end;
 
   { TTagReader }
   TTagReaderClass = class of TTagReader;
@@ -276,6 +293,19 @@ begin
 
 end;
 
+{ TReadOnlyMemoryStream }
+
+constructor TReadOnlyMemoryStream.Create(APtr: Pointer; ASize: PtrInt);
+begin
+  inherited Create;
+  SetPointer(APtr, ASize);
+end;
+
+function TReadOnlyMemoryStream.Write(const Buffer; Count: Longint): Longint;
+begin
+  Result := 0;
+end;
+
 { TImageElement }
 
 procedure TImageElement.SetFrameRef(AValue: TFrameElement);
@@ -284,10 +314,20 @@ begin
   FFrameRef:=AValue;
 end;
 
+function TImageElement.GetImage: TStream;
+begin
+  EnsureLoaded;
+  if not Assigned(FImage) then
+    FImage := TMemoryStream.Create;
+  Result := FImage;
+end;
+
 procedure TImageElement.SetImage(AValue: TStream);
 begin
   if FImage=AValue then Exit;
+  FreeAndNil(FImage);
   FImage:=AValue;
+  FLoaded := True;
 end;
 
 function TImageElement.GetAsString: string;
@@ -312,13 +352,35 @@ end;
 constructor TImageElement.Create;
 begin
   inherited Create;
-  FImage := TMemoryStream.Create;
+  FImage := nil;
+  FLoaded := True;
+  FOnLoadImage := nil;
+  SourceFileName := '';
+  SourceOffset := 0;
+  SourceSize := 0;
+  SourceTypeCode := 0;
 end;
 
 destructor TImageElement.Destroy;
 begin
   FreeAndNil(fImage);
   inherited Destroy;
+end;
+
+procedure TImageElement.EnsureLoaded;
+begin
+  if not FLoaded then
+  begin
+    FLoaded := True;
+    if Assigned(FOnLoadImage) then
+      FOnLoadImage(Self);
+  end;
+end;
+
+procedure TImageElement.SetLazyLoader(ALoader: TNotifyEvent);
+begin
+  FOnLoadImage := ALoader;
+  FLoaded := not Assigned(ALoader);
 end;
 
 { TTagReader }
@@ -462,20 +524,21 @@ end;
 
 function TTags.GetFrameByID(ID: string): TFrameElement;
 var
-  i:Integer;
-  fid: integer;
+  i: Integer;
+  TargetLen: SizeInt;
+  Elem: TFrameElement;
 begin
-  fid:= -1;
-  for i:=0 to FramesList.Count -1 do
-      if AnsiCompareText(TFrameElement(FramesList[i]).id, id) = 0 then
-         begin
-           fid:=i;
-           break;
-         end;
-  if fid <> -1 then
-     result := GetFrameByIndex(fid)
-  else
-     result := nil;
+  TargetLen := Length(ID);
+  for i := 0 to FramesList.Count - 1 do
+  begin
+    Elem := TFrameElement(FramesList[i]);
+    if (Length(Elem.id) = TargetLen) and SameText(Elem.id, ID) then
+    begin
+      Result := Elem;
+      Exit;
+    end;
+  end;
+  Result := nil;
 end;
 
 function TTags.GetImageCount: integer;
@@ -498,25 +561,23 @@ end;
 
 function TTags.GetImageByID(ID: string): TImageElement;
 var
-  i:Integer;
-  fid: Integer;
+  i: Integer;
 begin
-  fid:= -1;
-  for i:=0 to FramesList.Count -1 do
-      if UpperCase(TImageElement(FramesList[i]).ID) = UpperCase(id) then
-         begin
-           fid:=i;
-           break;
-         end;
-  if fid <> -1 then
-     result := GetImageByIndex(fid)
-  else
-     result := nil;
+  if Assigned(ImagesList) then
+    for i := 0 to ImagesList.Count - 1 do
+      if SameText(TImageElement(ImagesList[i]).ID, ID) then
+      begin
+        Result := GetImageByIndex(i);
+        Exit;
+      end;
+  Result := nil;
 end;
 
 function TTags.GetImageByIndex(Index: integer): TImageElement;
 begin
    Result := TImageElement(ImagesList[Index]);
+   if Assigned(Result) then
+     Result.EnsureLoaded;
 end;
 
 constructor TTags.Create;

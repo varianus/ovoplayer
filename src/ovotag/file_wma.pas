@@ -213,13 +213,17 @@ var
   FileProperty: TWMAFileProperty;
   StreamProperty: TWMAStreamProperty;
   ContentDescription: TWMAContentDescription;
-//  AudioProperty :TWMAAudioProperty;
-//  CurrPos: int64;
+  HeaderSize: QWord;
+  BodySize, NextSubPos: Int64;
+  HeaderBuf: array of byte;
+  MemStream: TReadOnlyMemoryStream;
+  ObjCount: DWord;
   i: integer;
 begin
   Result := inherited LoadFromFile(AFileName);
 
   fStream := nil;
+  MemStream := nil;
   try
     fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
     if fStream.Size < SizeOf(Header) then
@@ -229,51 +233,75 @@ begin
     if not IsEqualGUID(Header.ObjectHeader.ObjectID, WMA_HEADER_ID) then
       Exit;
 
+    HeaderSize := LEtoN(Header.ObjectHeader.ObjectSize);
+    if (HeaderSize < SizeOf(Header)) or (HeaderSize > QWord(fStream.Size)) then
+      Exit;
+
+    ObjCount := LEtoN(Header.ObjectCount);
     fTags := TWMATags.Create;
-    fObjectCount := Header.ObjectCount;
+    fObjectCount := ObjCount;
     fHaveContentDescription := False;
     fHaveExtendedDescription := False;
-    for i := 0 to Header.ObjectCount -1 do
+
+    BodySize := Int64(HeaderSize) - SizeOf(Header);
+    if BodySize <= 0 then
+      Exit;
+
+    SetLength(HeaderBuf, BodySize);
+    fStream.ReadBuffer(HeaderBuf[0], BodySize);
+    MemStream := TReadOnlyMemoryStream.Create(@HeaderBuf[0], BodySize);
+
+    for i := 0 to integer(ObjCount) - 1 do
     begin
-      fStream.Read(SubObjHeader, SizeOf(SubObjHeader));
+      if MemStream.Position + SizeOf(SubObjHeader) > MemStream.Size then
+        Break;
+      MemStream.ReadBuffer(SubObjHeader, SizeOf(SubObjHeader));
+      SubObjHeader.ObjectSize := LEtoN(SubObjHeader.ObjectSize);
+      if (SubObjHeader.ObjectSize < SizeOf(SubObjHeader)) or
+         (SubObjHeader.ObjectSize - SizeOf(SubObjHeader) > QWord(MemStream.Size - MemStream.Position)) then
+        Break;
+      NextSubPos := MemStream.Position + Int64(SubObjHeader.ObjectSize - SizeOf(SubObjHeader));
+
       if IsEqualGUID(SubObjHeader.ObjectID, WMA_CONTENT_DESCRIPTION) then
       begin
-        fStream.Read(ContentDescription, SizeOf(TWMAContentDescription));
-        ImportContentDescription(fStream, ContentDescription);
-        fHaveContentDescription := True;
+        if MemStream.Position + SizeOf(TWMAContentDescription) <= NextSubPos then
+        begin
+          MemStream.ReadBuffer(ContentDescription, SizeOf(TWMAContentDescription));
+          ImportContentDescription(MemStream, ContentDescription);
+          fHaveContentDescription := True;
+        end;
       end
-      else
-      if IsEqualGUID(SubObjHeader.ObjectID, WMA_FILE_PROPERTIES) then
+      else if IsEqualGUID(SubObjHeader.ObjectID, WMA_FILE_PROPERTIES) then
       begin
-        fStream.Read(FileProperty, SizeOf(TWMAFileProperty));
-        fDuration := (FileProperty.PlayDuration div 10000) - FileProperty.Preroll;
+        if MemStream.Position + SizeOf(TWMAFileProperty) <= NextSubPos then
+        begin
+          MemStream.ReadBuffer(FileProperty, SizeOf(TWMAFileProperty));
+          fDuration := (FileProperty.PlayDuration div 10000) - FileProperty.Preroll;
+        end;
       end
-      else
-      if IsEqualGUID(SubObjHeader.ObjectID, WMA_STREAM_PROPERTIES) then
+      else if IsEqualGUID(SubObjHeader.ObjectID, WMA_STREAM_PROPERTIES) then
       begin
-        fStream.Read(StreamProperty, SizeOf(TWMAStreamProperty));
-        fChannels := StreamProperty.AudioProperty.Channels;
-        fChannelMode:= DecodeChannelNumber(fChannels);
-        fSampling:= StreamProperty.AudioProperty.Samples;
-        fBitRate:= (StreamProperty.AudioProperty.BytePerSecond * 8) div 1000;
-        fStream.Seek(StreamProperty.AudioProperty.CodecDataSize +
-          StreamProperty.ErrorCorrectionLength, soFromcurrent);
-
-        { TODO : Fix types };
+        if MemStream.Position + SizeOf(TWMAStreamProperty) <= NextSubPos then
+        begin
+          MemStream.ReadBuffer(StreamProperty, SizeOf(TWMAStreamProperty));
+          fChannels := StreamProperty.AudioProperty.Channels;
+          fChannelMode := DecodeChannelNumber(fChannels);
+          fSampling := StreamProperty.AudioProperty.Samples;
+          fBitRate := (StreamProperty.AudioProperty.BytePerSecond * 8) div 1000;
+        end;
       end
-      else
-      if IsEqualGUID(SubObjHeader.ObjectID, WMA_EXTENDED_CONTENT_DESCRIPTION) then
+      else if IsEqualGUID(SubObjHeader.ObjectID, WMA_EXTENDED_CONTENT_DESCRIPTION) then
       begin
         fHaveExtendedDescription := True;
-        fTags.ReadFromStream(fStream);
-      end
-      else
-      begin
-        fStream.Seek(SubObjHeader.ObjectSize - SizeOf(SubObjHeader), soFromCurrent);
+        fTags.ReadFromStream(MemStream);
       end;
+
+      MemStream.Seek(NextSubPos, soFromBeginning);
     end;
 
   finally
+    MemStream.Free;
+    SetLength(HeaderBuf, 0);
     fStream.Free;
   end;
   Result := (Tags <> nil) and (tags.Count > 0);
