@@ -1,17 +1,18 @@
 object fMainForm: TfMainForm
   Left = 521
-  Height = 547
+  Height = 684
   Top = 149
-  Width = 791
+  Width = 989
   ActiveControl = pcMain
   AllowDropFiles = True
   Caption = 'OvoPlayer'
-  ClientHeight = 547
-  ClientWidth = 791
-  Constraints.MinHeight = 202
-  Constraints.MinWidth = 505
+  ClientHeight = 684
+  ClientWidth = 989
+  Constraints.MinHeight = 252
+  Constraints.MinWidth = 631
   DefaultMonitor = dmDesktop
-  Font.Height = -12
+  DesignTimePPI = 120
+  Font.Height = -15
   Menu = MainMenu
   Position = poMainFormCenter
   ShowHint = True
@@ -26,20 +27,20 @@ object fMainForm: TfMainForm
   OnShow = FormShow
   object pnlleft: TPanel
     Left = 0
-    Height = 547
+    Height = 684
     Top = 0
-    Width = 246
+    Width = 308
     Align = alLeft
     BevelOuter = bvNone
-    ClientHeight = 547
-    ClientWidth = 246
+    ClientHeight = 684
+    ClientWidth = 308
     TabOrder = 0
     OnResize = pnlleftResize
     object pcMain: TPageControl
       Left = 0
-      Height = 437
+      Height = 546
       Top = 0
-      Width = 246
+      Width = 308
       ActivePage = tsCollection
       Align = alClient
       MultiLine = True
@@ -50,26 +51,26 @@ object fMainForm: TfMainForm
       OnChange = pcMainChange
       object tsCollection: TTabSheet
         Caption = 'Collection'
-        ClientHeight = 409
-        ClientWidth = 238
+        ClientHeight = 513
+        ClientWidth = 300
         object pnlCollection: TPanel
           Left = 0
-          Height = 71
+          Height = 89
           Top = 0
-          Width = 238
+          Width = 300
           Align = alTop
           BevelOuter = bvNone
-          ClientHeight = 71
-          ClientWidth = 238
+          ClientHeight = 89
+          ClientWidth = 300
           TabOrder = 0
           object cbGroupBy: TComboBox
-            Left = 12
-            Height = 23
+            Left = 15
+            Height = 28
             Hint = 'Group by'
-            Top = 6
-            Width = 218
+            Top = 8
+            Width = 275
             Anchors = [akTop, akLeft, akRight]
-            ItemHeight = 15
+            ItemHeight = 20
             ItemIndex = 0
             Items.Strings = (
               'AlbumArtist / Album'
@@ -83,14 +84,14 @@ object fMainForm: TfMainForm
             OnChange = cbGroupByChange
           end
           object edtFilter: TLabeledEdit
-            Left = 40
-            Height = 23
+            Left = 50
+            Height = 28
             Hint = 'Filter'
-            Top = 38
-            Width = 162
+            Top = 48
+            Width = 204
             Anchors = [akTop, akLeft, akRight]
-            EditLabel.Height = 23
-            EditLabel.Width = 26
+            EditLabel.Height = 28
+            EditLabel.Width = 33
             EditLabel.Caption = 'Filter'
             EditLabel.ParentColor = False
             LabelPosition = lpLeft
@@ -98,13 +99,13 @@ object fMainForm: TfMainForm
             OnChange = edtFilterChange
           end
           object btnFilterCancel: TSpeedButton
-            Left = 214
-            Height = 22
-            Top = 39
-            Width = 22
+            Left = 270
+            Height = 27
+            Top = 49
+            Width = 27
             Anchors = [akRight, akBottom]
-            Constraints.MaxHeight = 22
-            Constraints.MaxWidth = 22
+            Constraints.MaxHeight = 28
+            Constraints.MaxWidth = 28
             Caption = 'Close'
             Flat = True
             Images = DM.ilButtons
@@ -115,13 +116,13 @@ object fMainForm: TfMainForm
         end
         object tvCollection: TTreeView
           Left = 0
-          Height = 338
-          Top = 71
-          Width = 238
+          Height = 424
+          Top = 89
+          Width = 300
           Align = alClient
           DragMode = dmAutomatic
           Images = DM.ilButtons
-          Indent = 20
+          Indent = 25
           MultiSelect = True
           ParentShowHint = False
           PopupMenu = pnCollection
@@ -139,14 +140,14 @@ object fMainForm: TfMainForm
       end
       object tsDirectory: TTabSheet
         Caption = 'Directory'
-        ClientHeight = 409
-        ClientWidth = 238
+        ClientHeight = 513
+        ClientWidth = 300
         OnShow = tsDirectoryShow
         object tbDirectory: TToolBar
           Left = 0
-          Height = 50
+          Height = 62
           Top = 0
-          Width = 238
+          Width = 300
           Images = DM.ilButtons
           TabOrder = 0
           object btnBackDir: TToolButton
@@ -157,21 +158,21 @@ object fMainForm: TfMainForm
             OnClick = btnBackDirClick
           end
           object btnForwardDir: TToolButton
-            Left = 24
+            Left = 30
             Top = 2
             Caption = 'Forward'
             ImageIndex = 15
             OnClick = btnForwardDirClick
           end
           object btnUpDir: TToolButton
-            Left = 47
+            Left = 59
             Top = 2
             Caption = 'Up'
             ImageIndex = 17
             OnClick = btnUpDirClick
           end
           object btnHomeDir: TToolButton
-            Left = 70
+            Left = 88
             Top = 2
             Caption = 'Home'
             ImageIndex = 14
@@ -179,12 +180,12 @@ object fMainForm: TfMainForm
           end
           object ePath: TDirectoryEdit
             Left = 1
-            Height = 23
-            Top = 24
-            Width = 204
+            Height = 28
+            Top = 30
+            Width = 255
             OnAcceptDirectory = ePathAcceptDirectory
             ShowHidden = False
-            ButtonWidth = 23
+            ButtonWidth = 29
             NumGlyphs = 1
             MaxLength = 0
             TabOrder = 0
@@ -193,9 +194,9 @@ object fMainForm: TfMainForm
         end
         object FilesTree: TTreeView
           Left = 0
-          Height = 359
-          Top = 50
-          Width = 238
+          Height = 451
+          Top = 62
+          Width = 300
           Align = alClient
           DragMode = dmAutomatic
           HideSelection = False
@@ -218,14 +219,14 @@ object fMainForm: TfMainForm
       end
       object tsPlayList: TTabSheet
         Caption = 'PlayList'
-        ClientHeight = 409
-        ClientWidth = 238
+        ClientHeight = 513
+        ClientWidth = 300
         OnShow = tsPlayListShow
         object PlaylistTree: TTreeView
           Left = 0
-          Height = 409
+          Height = 513
           Top = 0
-          Width = 238
+          Width = 300
           Align = alClient
           Images = DM.ilButtons
           PopupMenu = pmPlaylists
@@ -247,59 +248,60 @@ object fMainForm: TfMainForm
     end
     object gbStats: TGroupBox
       Left = 0
-      Height = 110
-      Top = 437
-      Width = 246
+      Height = 138
+      Top = 546
+      Width = 308
       Align = alBottom
       Caption = 'Stats'
-      ClientHeight = 90
-      ClientWidth = 242
+      ClientHeight = 113
+      ClientWidth = 304
       TabOrder = 1
       Visible = False
       object btnCloseCollectionStat: TSpeedButton
-        Left = 220
-        Height = 22
+        Left = 277
+        Height = 28
         Top = 0
-        Width = 22
+        Width = 27
         Align = alRight
-        Constraints.MaxHeight = 22
-        Constraints.MaxWidth = 22
+        Constraints.MaxHeight = 28
+        Constraints.MaxWidth = 28
         Caption = 'Close'
         Flat = True
-        ImageIndex = 16
+        Images = DM.ilButtons
+        ImageIndex = 20
         ShowCaption = False
         OnClick = btnCloseCollectionStatClick
       end
       object sgStats: TStringGrid
         Left = 0
-        Height = 90
+        Height = 113
         Top = 0
-        Width = 220
+        Width = 277
         Align = alClient
         AutoEdit = False
         ColCount = 2
         Columns = <        
           item
-            MaxSize = 404
+            MaxSize = 505
             Title.Caption = 'Title'
-            Width = 145
+            Width = 181
           end        
           item
             Alignment = taRightJustify
-            MaxSize = 404
+            MaxSize = 505
             SizePriority = 2
             Title.Caption = 'Title'
-            Width = 55
+            Width = 69
           end>
-        DefaultColWidth = 65
-        DefaultRowHeight = 18
+        DefaultColWidth = 81
+        DefaultRowHeight = 22
         FixedCols = 0
         FixedRows = 0
         Options = [goRangeSelect, goSmoothScroll, goHeaderHotTracking]
         RowCount = 1
         ScrollBars = ssAutoVertical
         TabOrder = 0
-        TitleFont.Height = -12
+        TitleFont.Height = -15
         TitleImageList = DM.ilButtons
         TitleStyle = tsNative
         OnClick = sgStatsClick
@@ -308,21 +310,21 @@ object fMainForm: TfMainForm
     end
   end
   object pnlMain: TPanel
-    Left = 250
-    Height = 547
+    Left = 312
+    Height = 684
     Top = 0
-    Width = 541
+    Width = 677
     Align = alClient
     BevelOuter = bvNone
-    ClientHeight = 547
-    ClientWidth = 541
-    Constraints.MinWidth = 444
+    ClientHeight = 684
+    ClientWidth = 677
+    Constraints.MinWidth = 555
     TabOrder = 1
     object pcCenter: TPageControl
       Left = 0
-      Height = 547
+      Height = 684
       Top = 0
-      Width = 541
+      Width = 677
       ActivePage = tsPlayer
       Align = alClient
       ShowTabs = False
@@ -330,16 +332,16 @@ object fMainForm: TfMainForm
       TabIndex = 0
       TabOrder = 0
       object tsPlayer: TTabSheet
-        ClientHeight = 539
-        ClientWidth = 533
+        ClientHeight = 676
+        ClientWidth = 669
         object pnlPlayInfo: TPanel
           Left = 0
-          Height = 118
+          Height = 148
           Top = 0
-          Width = 533
+          Width = 669
           Align = alTop
-          ClientHeight = 118
-          ClientWidth = 533
+          ClientHeight = 148
+          ClientWidth = 669
           TabOrder = 0
           OnResize = pnlPlayInfoResize
           object imgCover: TImage
@@ -348,12 +350,12 @@ object fMainForm: TfMainForm
             AnchorSideBottom.Control = pnlPlayInfo
             AnchorSideBottom.Side = asrBottom
             Cursor = crHandPoint
-            Left = 9
-            Height = 100
-            Top = 9
-            Width = 100
+            Left = 11
+            Height = 126
+            Top = 11
+            Width = 125
             Anchors = [akTop, akLeft, akBottom]
-            BorderSpacing.Around = 8
+            BorderSpacing.Around = 10
             ParentShowHint = False
             ShowHint = True
             Stretch = True
@@ -364,14 +366,14 @@ object fMainForm: TfMainForm
             AnchorSideLeft.Control = imgCover
             AnchorSideLeft.Side = asrBottom
             AnchorSideTop.Control = imgCover
-            Left = 117
-            Height = 17
-            Top = 17
-            Width = 410
+            Left = 146
+            Height = 23
+            Top = 21
+            Width = 516
             Anchors = [akTop, akLeft, akRight]
-            BorderSpacing.Around = 8
+            BorderSpacing.Around = 10
             Caption = 'Title'
-            Font.Height = 18
+            Font.Height = 23
             Font.Style = [fsBold]
             ParentColor = False
             ParentFont = False
@@ -383,12 +385,12 @@ object fMainForm: TfMainForm
             AnchorSideLeft.Side = asrBottom
             AnchorSideTop.Control = Title
             AnchorSideTop.Side = asrBottom
-            Left = 117
-            Height = 15
-            Top = 42
-            Width = 408
+            Left = 146
+            Height = 20
+            Top = 54
+            Width = 513
             Anchors = [akTop, akLeft, akRight]
-            BorderSpacing.Around = 8
+            BorderSpacing.Around = 10
             Caption = 'Album'
             ParentColor = False
             OnDblClick = TrackDblClick
@@ -399,12 +401,12 @@ object fMainForm: TfMainForm
             AnchorSideLeft.Side = asrBottom
             AnchorSideTop.Control = Album
             AnchorSideTop.Side = asrBottom
-            Left = 117
-            Height = 15
-            Top = 65
-            Width = 408
+            Left = 146
+            Height = 20
+            Top = 84
+            Width = 513
             Anchors = [akTop, akLeft, akRight]
-            BorderSpacing.Around = 8
+            BorderSpacing.Around = 10
             Caption = 'Artist'
             ParentColor = False
             OnDblClick = TrackDblClick
@@ -412,19 +414,19 @@ object fMainForm: TfMainForm
         end
         object pnlPlaylist: TPanel
           Left = 0
-          Height = 362
-          Top = 123
-          Width = 533
+          Height = 454
+          Top = 154
+          Width = 669
           Align = alClient
-          ClientHeight = 362
-          ClientWidth = 533
-          Constraints.MinWidth = 499
+          ClientHeight = 454
+          ClientWidth = 669
+          Constraints.MinWidth = 624
           TabOrder = 1
           object sgPlayList: TStringGrid
             Left = 1
-            Height = 360
+            Height = 452
             Top = 1
-            Width = 531
+            Width = 667
             Align = alClient
             AlternateColor = 15921906
             AutoEdit = False
@@ -432,54 +434,54 @@ object fMainForm: TfMainForm
             Columns = <            
               item
                 Alignment = taRightJustify
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Title.PrefixOption = poHeaderClick
                 Title.Caption = '#'
-                Width = 89
+                Width = 111
               end            
               item
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 Tag = 1
                 Title.Caption = 'Title'
-                Width = 89
+                Width = 111
               end            
               item
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 Tag = 2
                 Title.Caption = 'Album'
-                Width = 89
+                Width = 111
               end            
               item
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 Tag = 3
                 Title.Caption = 'Artist'
-                Width = 89
+                Width = 111
               end            
               item
                 Alignment = taRightJustify
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Tag = 4
                 Title.Caption = 'Time'
-                Width = 89
+                Width = 111
               end            
               item
                 Alignment = taRightJustify
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Tag = 5
                 Title.Caption = 'Track'
-                Width = 89
+                Width = 111
               end            
               item
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Tag = 6
@@ -488,7 +490,7 @@ object fMainForm: TfMainForm
               end            
               item
                 Alignment = taRightJustify
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Tag = 7
@@ -496,7 +498,7 @@ object fMainForm: TfMainForm
                 Visible = False
               end            
               item
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Tag = 8
@@ -504,7 +506,7 @@ object fMainForm: TfMainForm
                 Visible = False
               end            
               item
-                MaxSize = 202
+                MaxSize = 252
                 ReadOnly = True
                 SizePriority = 0
                 Tag = 9
@@ -514,7 +516,7 @@ object fMainForm: TfMainForm
               item
                 ButtonStyle = cbsPickList
                 DropDownRows = 5
-                MaxSize = 202
+                MaxSize = 252
                 PickList.Strings = (
                   '*'
                   '**'
@@ -527,8 +529,8 @@ object fMainForm: TfMainForm
                 Title.Caption = 'Rating'
                 Visible = False
               end>
-            DefaultColWidth = 18
-            DefaultRowHeight = 18
+            DefaultColWidth = 22
+            DefaultRowHeight = 22
             Flat = True
             HeaderHotZones = [gzFixedRows]
             MouseWheelOption = mwGrid
@@ -538,7 +540,7 @@ object fMainForm: TfMainForm
             ScrollBars = ssAutoVertical
             ShowHint = True
             TabOrder = 0
-            TitleFont.Height = -12
+            TitleFont.Height = -15
             TitleStyle = tsNative
             UseXORFeatures = True
             OnClick = sgPlayListClick
@@ -562,25 +564,25 @@ object fMainForm: TfMainForm
         end
         object pnlControl: TPanel
           Left = 0
-          Height = 54
-          Top = 485
-          Width = 533
+          Height = 68
+          Top = 608
+          Width = 669
           Align = alBottom
           Anchors = [akLeft, akRight]
           BevelOuter = bvNone
-          ClientHeight = 54
-          ClientWidth = 533
+          ClientHeight = 68
+          ClientWidth = 669
           TabOrder = 2
           object tbMediaControl: TToolBar
             Left = 0
-            Height = 25
+            Height = 31
             Top = 1
-            Width = 533
+            Width = 669
             Align = alClient
             BorderSpacing.Top = 1
-            ButtonHeight = 25
-            ButtonWidth = 25
-            Constraints.MaxHeight = 25
+            ButtonHeight = 31
+            ButtonWidth = 31
+            Constraints.MaxHeight = 31
             EdgeBorders = []
             EdgeInner = esNone
             EdgeOuter = esNone
@@ -595,54 +597,54 @@ object fMainForm: TfMainForm
               Action = DM.actPrevious
             end
             object ToolButton2: TToolButton
-              Left = 65
+              Left = 73
               Top = 0
               Action = DM.actPlay
             end
             object ToolButton3: TToolButton
-              Left = 129
+              Left = 145
               Top = 0
               Action = DM.actStop
             end
             object ToolButton4: TToolButton
-              Left = 185
+              Left = 207
               Top = 0
               Action = DM.actNext
             end
             object ToolButton5: TToolButton
-              Left = 101
+              Left = 114
               Top = 0
               Action = DM.actPause
             end
             object ToolButton6: TToolButton
-              Left = 29
+              Left = 32
               Top = 0
               Action = DM.actSkipBackward
             end
             object ToolButton7: TToolButton
-              Left = 157
+              Left = 176
               Top = 0
               Action = DM.actSkipForward
             end
             object ToolButton8: TToolButton
-              Left = 93
-              Height = 25
+              Left = 104
+              Height = 31
               Top = 0
               Style = tbsSeparator
             end
             object ToolButton9: TToolButton
-              Left = 57
-              Height = 25
+              Left = 63
+              Height = 31
               Top = 0
               Style = tbsSeparator
             end
             object ToolButton10: TToolButton
-              Left = 261
+              Left = 292
               Top = 0
               Action = DM.actPlayListShuffle
             end
             object tbRepeat: TToolButton
-              Left = 221
+              Left = 246
               Top = 0
               Caption = '     '
               DropdownMenu = RepeatMenu
@@ -652,47 +654,47 @@ object fMainForm: TfMainForm
               OnClick = tbRepeatClick
             end
             object ToolButton16: TToolButton
-              Left = 325
+              Left = 364
               Top = 0
               Action = DM.actPlaylistLoad
             end
             object ToolButton17: TToolButton
-              Left = 297
+              Left = 333
               Top = 0
               Action = DM.actPlaylistSave
             end
             object ToolButton18: TToolButton
-              Left = 213
-              Height = 25
+              Left = 238
+              Height = 31
               Top = 0
               AutoSize = True
               Enabled = False
               Style = tbsSeparator
             end
             object ToolButton12: TToolButton
-              Left = 289
-              Height = 25
+              Left = 323
+              Height = 31
               Top = 0
               Style = tbsSeparator
             end
             object ToolButton13: TToolButton
-              Left = 353
-              Height = 25
+              Left = 395
+              Height = 31
               Top = 0
               Enabled = False
               ShowCaption = False
               Style = tbsSeparator
             end
             object bMute: TToolButton
-              Left = 361
+              Left = 405
               Top = 0
               Action = DM.actMute
             end
             object slVolume: TThemedSlider
-              Left = 389
-              Height = 25
+              Left = 436
+              Height = 31
               Top = 0
-              Width = 101
+              Width = 126
               BorderWidth = 6
               Step = 0
               Max = 255
@@ -706,33 +708,33 @@ object fMainForm: TfMainForm
           end
           object pnlTimePos: TPanel
             Left = 0
-            Height = 25
-            Top = 29
-            Width = 533
+            Height = 32
+            Top = 36
+            Width = 669
             Align = alBottom
             BevelOuter = bvNone
-            ClientHeight = 25
-            ClientWidth = 533
+            ClientHeight = 32
+            ClientWidth = 669
             TabOrder = 1
             object lbTime: TLabel
-              Left = 436
-              Height = 25
+              Left = 548
+              Height = 32
               Top = 0
-              Width = 97
+              Width = 121
               Align = alRight
               Alignment = taCenter
               Anchors = [akRight, akBottom]
               AutoSize = False
               Caption = '00:00:00'
-              Font.Height = -19
+              Font.Height = -24
               ParentColor = False
               ParentFont = False
             end
             object TrackBar: TThemedSlider
               Left = 0
-              Height = 25
+              Height = 32
               Top = 0
-              Width = 436
+              Width = 548
               Align = alClient
               BorderWidth = 6
               Step = 0
@@ -749,85 +751,85 @@ object fMainForm: TfMainForm
         object TopSplitter: TSplitter
           Cursor = crVSplit
           Left = 0
-          Height = 5
-          Top = 118
-          Width = 533
+          Height = 6
+          Top = 148
+          Width = 669
           Align = alTop
           ResizeAnchor = akTop
         end
       end
       object tsWelcome: TTabSheet
-        ClientHeight = 539
-        ClientWidth = 533
+        ClientHeight = 676
+        ClientWidth = 669
         object StaticText1: TStaticText
           Left = 0
-          Height = 49
+          Height = 62
           Top = 0
-          Width = 533
+          Width = 669
           Align = alTop
           Alignment = taCenter
           AutoSize = True
           Caption = 'Welcome to OvoPlayer'
-          Font.Height = -36
+          Font.Height = -45
           ParentFont = False
           TabOrder = 0
         end
         object StaticText4: TStaticText
           Left = 0
-          Height = 33
-          Top = 49
-          Width = 533
+          Height = 42
+          Top = 62
+          Width = 669
           Align = alTop
           Alignment = taCenter
           AutoSize = True
           Caption = 'Find some music to play'
-          Font.Height = -24
+          Font.Height = -30
           ParentFont = False
           TabOrder = 1
         end
         object Panel1: TPanel
           Left = 0
-          Height = 238
-          Top = 82
-          Width = 533
+          Height = 298
+          Top = 104
+          Width = 669
           Align = alTop
           BevelOuter = bvNone
-          ClientHeight = 238
-          ClientWidth = 533
+          ClientHeight = 298
+          ClientWidth = 669
           TabOrder = 2
           object SpeedButton1: TSpeedButton
-            Left = 43
-            Height = 40
-            Top = 130
-            Width = 206
+            Left = 54
+            Height = 50
+            Top = 162
+            Width = 257
             Action = DM.actImportDirectory
             Images = DM.ilButtons
             ImageIndex = 11
           end
           object SpeedButton2: TSpeedButton
-            Left = 43
-            Height = 40
-            Top = 24
-            Width = 206
+            Left = 54
+            Height = 50
+            Top = 30
+            Width = 257
             Action = DM.actPlayListAddFiles
             Images = DM.ilButtons
             ImageIndex = 27
           end
           object SpeedButton3: TSpeedButton
-            Left = 43
-            Height = 40
-            Top = 183
-            Width = 206
+            Left = 54
+            Height = 50
+            Top = 229
+            Width = 257
             Action = ActShowPreferencesMediaLibrary
             Images = DM.ilButtons
           end
           object StaticText2: TStaticText
             AnchorSideTop.Control = SpeedButton2
             AnchorSideTop.Side = asrCenter
-            Left = 264
-            Height = 16
-            Top = 36
-            Width = 124
+            Left = 330
+            Height = 21
+            Top = 45
+            Width = 156
             AutoSize = True
             Caption = 'Add one or more songs'
             TabOrder = 0
@@ -835,10 +837,10 @@ object fMainForm: TfMainForm
           object StaticText3: TStaticText
             AnchorSideTop.Control = SpeedButton1
             AnchorSideTop.Side = asrCenter
-            Left = 264
-            Height = 16
-            Top = 142
-            Width = 127
+            Left = 330
+            Height = 21
+            Top = 177
+            Width = 162
             AutoSize = True
             Caption = 'Add all songs in a folder'
             TabOrder = 1
@@ -846,10 +848,10 @@ object fMainForm: TfMainForm
           object StaticText5: TStaticText
             AnchorSideTop.Control = SpeedButton3
             AnchorSideTop.Side = asrCenter
-            Left = 264
-            Height = 16
-            Top = 195
-            Width = 187
+            Left = 330
+            Height = 21
+            Top = 244
+            Width = 232
             AutoSize = True
             Caption = 'Add songs to your music collection'
             TabOrder = 2
@@ -857,19 +859,19 @@ object fMainForm: TfMainForm
           object StaticText6: TStaticText
             AnchorSideTop.Control = SpeedButton4
             AnchorSideTop.Side = asrCenter
-            Left = 264
-            Height = 16
-            Top = 89
-            Width = 135
+            Left = 330
+            Height = 21
+            Top = 111
+            Width = 171
             AutoSize = True
             Caption = 'Import an existing playlist'
             TabOrder = 3
           end
           object SpeedButton4: TSpeedButton
-            Left = 43
-            Height = 40
-            Top = 77
-            Width = 206
+            Left = 54
+            Height = 50
+            Top = 96
+            Width = 257
             Action = DM.actPlaylistLoad
             Images = DM.ilButtons
             ImageIndex = 12
@@ -879,15 +881,15 @@ object fMainForm: TfMainForm
     end
   end
   object LeftSplitter: TSplitter
-    Left = 246
-    Height = 547
+    Left = 308
+    Height = 684
     Top = 0
     Width = 4
   end
   object MainMenu: TMainMenu
     Images = DM.ilButtons
-    Left = 425
-    Top = 220
+    Left = 531
+    Top = 275
     object mnuFile: TMenuItem
       Caption = '&File'
       object mnuSavePlaylist: TMenuItem
@@ -1133,13 +1135,13 @@ object fMainForm: TfMainForm
     Visible = True
     OnDblClick = TrayIconDblClick
     OnMouseDown = TrayIconMouseDown
-    Left = 836
-    Top = 256
+    Left = 1045
+    Top = 320
   end
   object TrayMenu: TPopupMenu
     Images = DM.ilButtons
-    Left = 568
-    Top = 224
+    Left = 710
+    Top = 280
     object MenuItem6: TMenuItem
       Action = DM.actPlay
     end
@@ -1218,8 +1220,8 @@ object fMainForm: TfMainForm
     end
   end
   object PlaylistMenu: TPopupMenu
-    Left = 424
-    Top = 300
+    Left = 530
+    Top = 375
     object MenuItem17: TMenuItem
       Action = DM.actPlayListAddFiles
     end
@@ -1264,8 +1266,8 @@ object fMainForm: TfMainForm
   object pmdirectories: TPopupMenu
     Images = DM.ilButtons
     OnPopup = pmdirectoriesPopup
-    Left = 152
-    Top = 184
+    Left = 190
+    Top = 230
     object MenuItem59: TMenuItem
       Caption = 'Enqueue'
       OnClick = MenuItem59Click
@@ -1286,8 +1288,8 @@ object fMainForm: TfMainForm
   object pnCollection: TPopupMenu
     Images = DM.ilButtons
     OnPopup = pnCollectionPopup
-    Left = 59
-    Top = 248
+    Left = 74
+    Top = 310
     object mnuEnqueueItems: TMenuItem
       Caption = 'Enqueue'
       Default = True
@@ -1312,14 +1314,14 @@ object fMainForm: TfMainForm
   end
   object pnHeaderPlaylist: TPopupMenu
     OnPopup = pnHeaderPlaylistPopup
-    Left = 800
-    Top = 128
+    Left = 1000
+    Top = 160
     object MenuItem32: TMenuItem
     end
   end
   object RepeatMenu: TPopupMenu
-    Left = 425
-    Top = 350
+    Left = 531
+    Top = 438
     object MenuItem37: TMenuItem
       Action = DM.actRepeatNone
       GroupIndex = 1
@@ -1343,8 +1345,8 @@ object fMainForm: TfMainForm
   end
   object ActionList: TActionList
     Images = DM.ilButtons
-    Left = 272
-    Top = 220
+    Left = 340
+    Top = 275
     object ActShowPreferences: TAction
       Category = 'Preferences'
       Caption = 'Preferences'
@@ -1397,8 +1399,8 @@ object fMainForm: TfMainForm
   object pmPlaylists: TPopupMenu
     Images = DM.ilButtons
     OnPopup = pmPlaylistsPopup
-    Left = 128
-    Top = 336
+    Left = 160
+    Top = 420
     object mnuNewPlayList: TMenuItem
       Caption = 'New playlist'
       OnClick = mnuNewPlayListClick

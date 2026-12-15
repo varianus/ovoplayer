@@ -77,6 +77,7 @@ type
     fSong: TSQLQuery;
     fInsertSong: TSQLQuery;
     fUpdateSong: TSQLQuery;
+    fUpdateFlag: TSQLQuery;
     fLoadTable: TSQLQuery;
     fWorkQuery: TSQLQuery;
     fScanning: boolean;
@@ -85,6 +86,7 @@ type
     procedure BeforeScan;
     procedure EndScan(AObject: TObject);
     function GetDbVersion: integer;
+    procedure Insert(Tags: TCommonTags; FileInfo: TFileInfo);
     procedure SetOnScanComplete(const AValue: TScanComplete);
     procedure SetOnScanStart(const AValue: TNotifyEvent);
     procedure SetupDBConnection;
@@ -130,7 +132,7 @@ implementation
 uses AppConsts, AudioTag, lazfileutils, dateutils;
 
 const
-  CURRENTDBVERSION = 4;
+  CURRENTDBVERSION = 5;
 
   CREATESONGTABLE = 'CREATE TABLE songs ('
     + ' "ID" INTEGER primary key,'
@@ -151,6 +153,7 @@ const
     + ' "Added" DATETIME,'
     + ' "FileSize" INTEGER,'
     + ' "FileDate" DATETIME,'
+    + ' "HasImage" BOOLEAN,'
     + ' "elabflag" CHAR(1) COLLATE NOCASE);';
 
   CREATESONGINDEX1 = 'CREATE INDEX "idx_artist" on songs (Artist ASC);';
@@ -163,26 +166,29 @@ const
 
   UPDATESTATUS = 'UPDATE status SET Version = %d;';
 
-  PRAGMAS_COUNT = 3;
+  PRAGMAS_COUNT = 4;
   PRAGMAS: array [1..PRAGMAS_COUNT] of string =
     (
     //            'PRAGMA locking_mode = EXCLUSIVE;',
+    'PRAGMA journal_mode = WAL;',
+    'PRAGMA synchronous  = NORMAL;',
     'PRAGMA temp_store = MEMORY;',
-    'PRAGMA count_changes = 0;',
     'PRAGMA encoding = "UTF-8";'
     );
 
-  INSERTINTOSONG = 'INSERT INTO songs ('
-    + ' Filename, TrackString, Track, Title, Album, Artist,'
-    + ' AlbumArtist, Genre, year, elabflag, Duration,'
+  FIELDS = ' Filename, TrackString, Track, Title, Album, Artist,'
+    + ' AlbumArtist, Genre, year,  Duration,'
     + ' Playcount, Rating, LastPlay, Added, '
-    + ' FileSize, FileDate, Comment'
+    + ' FileSize, FileDate, Comment, HasImage, elabflag';
+
+  INSERTINTOSONG = 'INSERT INTO songs ('
+    + FIELDS
     + ' )'
     + ' VALUES ('
     + ' :Filename, :TrackString, :Track, :Title, :Album, :Artist,'
-    + ' :AlbumArtist, :Genre, :year, :elabflag, :Duration,'
+    + ' :AlbumArtist, :Genre, :year, :Duration,'
     + ' :Playcount, :Rating, :LastPlay, :added, '
-    + ' :FileSize, :FileDate, :Comment'
+    + ' :FileSize, :FileDate, :Comment, :HasImage, :elabflag'
     + ' )';
 
   UPDATESONG = 'update songs'
@@ -195,17 +201,22 @@ const
     + ' ,AlbumArtist = :AlbumArtist'
     + ' ,Genre = :Genre'
     + ' ,year  = :year'
-    + ' ,elabflag = :elabflag'
     + ' ,Duration = :Duration'
     + ' ,FileSize = :FileSize'
     + ' ,FileDate = :FileDate'
     + ' ,Comment = :Comment'
+    + ' ,HasImage = :HasImage'
+    + ' ,elabflag = :elabflag'
     + ' where ID = :ID';
 
   UPDATEFILEINFO = 'update songs'
     + ' set '
     + ' FileSize = :FileSize'
     + ' ,FileDate = :FileDate'
+    + ' where ID = :ID';
+
+  UPDATEFLAG = 'update songs'
+    + ' set elabflag = :elabflag'
     + ' where ID = :ID';
 
 
@@ -240,13 +251,12 @@ var
   Info: TFileInfo;
 begin
   Info := Medialibrary.FileInfoFromFullName(CurrSong);
-  //  DebugLn('Scan '+CurrSong+' T '+floattostr(info.ModifyDate)+'<>'+ floattostr(CurrInfo.info.ModifyDate)) ;
+  CurrInfo.Id := Info.ID;
 
   if not MediaLibrary.fFullScan and
     (info = CurrInfo.info) then
   begin
     Medialibrary.fDB.ExecuteDirect('update songs set elabflag = null where FileName = ' + QuotedStr(CurrSong));
-    //     DebugLn('Skipping ',CurrSong);
     exit;
   end;
   try
@@ -292,11 +302,9 @@ begin
   ftr := TSQLTransaction.Create(nil);
 
   fTR.DataBase := fDB;
-
+  fdb.Connected := True;
   for i := 1 to PRAGMAS_COUNT do
     fdb.ExecuteDirect(PRAGMAS[i]);
-
-  fdb.Connected := True;
 
   fTR.Active := True;
 
@@ -376,6 +384,7 @@ const
   ToV3_1 = 'update songs set added = Julianday(added) + (%0:s) ;';
   ToV3_2 = 'update songs set LastPlay = julianday(LastPlay) + (%0:s) where lastplay is not null;';
   ToV4_1 = 'ALTER TABLE songs ADD COLUMN Comment VARCHAR COLLATE NOCASE;';
+  ToV5_1 = 'ALTER TABLE songs ADD COLUMN HasImage BOOLEAN;';
 
   FORCE_FULL_SCAN = 'update songs set filesize = 0;';
 begin
@@ -413,10 +422,12 @@ begin
       MustUpdate := True;
     end;
 
-    //   if LoadedDBVersion < 5 then
-    //      begin
-    //         sql for upgrade to version 5
-    //      end;
+    if LoadedDBVersion < 5 then
+    begin
+      Fdb.ExecuteDirect(Tov5_1);
+      Fdb.ExecuteDirect(FORCE_FULL_SCAN); // next update will need a full scan
+      MustUpdate := True;
+    end;
 
 
     if MustUpdate then
@@ -438,6 +449,7 @@ begin
   fSong := TSQLQuery.Create(fDB);
   fInsertSong := TSQLQuery.Create(fDB);
   fUpdateSong := TSQLQuery.Create(fDB);
+  fUpdateFlag := TSQLQuery.Create(fDB);
 
   fSong.DataBase    := fDB;
   fSong.Transaction := fTR;
@@ -448,15 +460,22 @@ begin
   fUpdateSong.DataBase    := fDB;
   fUpdateSong.Transaction := fTR;
 
-  fSong.SQL.Text := 'Select * from songs';
+  fUpdateFlag.DataBase    := fDB;
+  fUpdateFlag.Transaction := fTR;
 
-  fInsertSong.ParseSQL := True;
+  fSong.SQL.Text := 'Select ID, ' + FIELDS + ' from songs';
+
+  fInsertSong.ParseSQL := False;
   fInsertSong.SQL.Text := INSERTINTOSONG;
+  fInsertSong.Prepare;
 
-
-  fInsertSong.ParseSQL := True;
+  fUpdateSong.ParseSQL := False;
   fUpdateSong.SQL.Text := UPDATESONG;
+  fUpdateSong.Prepare;
 
+  fUpdateFlag.ParseSQL := False;
+  fUpdateFlag.SQL.Text := UPDATEFLAG;
+  fUpdateFlag.Prepare;
   fSong.Open;
 
   fSong.FieldByName('ID').ProviderFlags := fSong.FieldByName('ID').ProviderFlags + [pfInKey];
@@ -507,71 +526,66 @@ begin
   fUpdateSong.Params.ParamByName('FileDate').AsFloat  := FileInfo.ModifyDate;
   fUpdateSong.Params.ParamByName('FileSize').AsLargeint := FileInfo.Size;
   fUpdateSong.Params.ParamByName('Comment').AsString  := Tags.Comment;
+  fUpdateSong.Params.ParamByName('HasImage').AsBoolean := Tags.HasImage;
 
   fUpdateSong.Params.ParamByName('elabflag').Clear;
   fUpdateSong.ExecSQL;
   fTR.CommitRetaining;
 end;
 
+procedure TMediaLibrary.Insert(Tags: TCommonTags; FileInfo: TFileInfo);
+begin
+
+  fInsertSong.Params.ParamByName('Filename').AsString  := (Tags.FileName);
+  fInsertSong.Params.ParamByName('TrackString').AsString := (Tags.TrackString);
+  fInsertSong.Params.ParamByName('Track').AsInteger    := Tags.Track;
+  fInsertSong.Params.ParamByName('Title').AsString     := (Tags.Title);
+  FinsertSong.Params.ParamByName('Album').AsString     := (Tags.Album);
+  FinsertSong.Params.ParamByName('Artist').AsString    := (Tags.Artist);
+  FinsertSong.Params.ParamByName('AlbumArtist').AsString := (Tags.AlbumArtist);
+  FinsertSong.Params.ParamByName('Genre').AsString     := (Tags.Genre);
+  FinsertSong.Params.ParamByName('year').AsString      := (Tags.Year);
+  FinsertSong.Params.ParamByName('Duration').AsInteger := Tags.Duration;
+  FinsertSong.Params.ParamByName('FileDate').AsFloat   := FileInfo.ModifyDate;
+  FinsertSong.Params.ParamByName('FileSize').AsLargeint := FileInfo.Size;
+  FinsertSong.Params.ParamByName('Comment').AsString   := Tags.Comment;
+  FinsertSong.Params.ParamByName('HasImage').AsBoolean := Tags.HasImage;
+  FinsertSong.Params.ParamByName('elabflag').Clear;
+  FinsertSong.Params.ParamByName('PlayCount').AsInteger := 0;
+  FinsertSong.Params.ParamByName('added').AsFloat := Now;
+  FinsertSong.ExecSQL;
+  fTR.CommitRetaining;
+end;
+
+
 procedure TMediaLibrary.Add(Tags: TCommonTags; FileInfo: TFileInfo);
 var
   wrkSong: TSQLQuery;
-  ID: integer;
   tmpTags: TCommonTags;
-  //  info: TfileInfo;
 begin
-  ID := IDFromFullName(Tags.FileName);
-  if ID <> -1 then
+  if FileInfo.ID <> -1 then
   begin
-    tmpTags := TagsFromID(ID);
-    Tags.ID := ID;
+    tmpTags := TagsFromID(FileInfo.ID);
+    Tags.ID := FileInfo.ID;
     if Tags = tmpTags then
     begin
-      //    info := FileInfoFromID(ID);
-      //    if info.size < 1 then
-      //     begin
-      SetFileInfo(Id, FileInfo);
-      //     end;
-      fDB.ExecuteDirect('update songs set elabflag = null where id = ' + IntToStr(ID));
+      SetFileInfo(FileInfo.Id, FileInfo);
+      fUpdateFlag.Params.ParamByName('elabflag').Clear;
+      fUpdateFlag.Params.ParamByName('ID').AsInteger := FileInfo.ID;
+      fUpdateFlag.ExecSQL;
       exit;
-
     end;
-    wrkSong := fUpdateSong;
-    wrkSong.Params.ParamByName('ID').AsInteger := Id;
-    DebugLn('UP ', Tags.FileName);
+
+    Update(FileInfo.ID, Tags, FileInfo);
     ScanResult.Add(MakeScanResult(ssUpdated, Tags.FileName));
     Inc(fUpdated);
+    exit;
   end
   else
   begin
-    wrkSong := fInsertSong;
-    wrkSong.Params.ParamByName('PlayCount').AsInteger := 0;
-    wrkSong.Params.ParamByName('added').AsFloat := Now;
+    Insert(Tags, FileInfo);
     ScanResult.Add(MakeScanResult(ssAdded, Tags.FileName));
     Inc(fAdded);
-  end;
-
-  wrkSong.Params.ParamByName('Filename').AsString  := (Tags.FileName);
-  wrkSong.Params.ParamByName('TrackString').AsString := (Tags.TrackString);
-  wrkSong.Params.ParamByName('Track').AsInteger    := Tags.Track;
-  wrkSong.Params.ParamByName('Title').AsString     := (Tags.Title);
-  wrkSong.Params.ParamByName('Album').AsString     := (Tags.Album);
-  wrkSong.Params.ParamByName('Artist').AsString    := (Tags.Artist);
-  wrkSong.Params.ParamByName('AlbumArtist').AsString := (Tags.AlbumArtist);
-  wrkSong.Params.ParamByName('Genre').AsString     := (Tags.Genre);
-  wrkSong.Params.ParamByName('year').AsString      := (Tags.Year);
-  wrkSong.Params.ParamByName('Duration').AsInteger := Tags.Duration;
-  wrkSong.Params.ParamByName('FileDate').AsFloat   := FileInfo.ModifyDate;
-  wrkSong.Params.ParamByName('FileSize').AsLargeint := FileInfo.Size;
-  wrkSong.Params.ParamByName('Comment').AsString   := Tags.Comment;
-
-  wrkSong.Params.ParamByName('elabflag').Clear;
-  try
-    wrkSong.ExecSQL;
-
-  except
-    on e: Exception do
-      DebugLn(e.Message);
   end;
 
 end;
@@ -702,13 +716,13 @@ end;
 procedure TMediaLibrary.ReadBegin(Filter: string; Order: string);
 begin
   if not Assigned(fLoadTable) then
-    fLoadTable := TSQLQuery.Create(fDB);
+    fLoadTable := TSQLQuery.Create(fDB)
+  else
+    fLoadTable.Close;
 
-  fLoadTable.Close;
-  fLoadTable := TSQLQuery.Create(fDB);
-  fLoadTable.DataBase := fDB;
+  fLoadTable.DataBase    := fDB;
   fLoadTable.Transaction := fTR;
-  fLoadTable.SQL.Text := 'Select * from songs';
+  fLoadTable.SQL.Text    := 'Select * from songs';
   if filter <> '' then
     fLoadTable.SQL.Add('where ' + filter);
 
@@ -749,6 +763,7 @@ begin
   Result.Year    := (Table.FieldByName('year').AsString);
   Result.Duration := Table.FieldByName('Duration').AsInteger;
   Result.Comment := (Table.FieldByName('Comment').AsString);
+  Result.HasImage := (Table.FieldByName('HasImage').AsBoolean);
 
 end;
 
@@ -812,7 +827,7 @@ begin
   fWorkQuery.Close;
   fWorkQuery.SQL.Text := 'select ID from songs where filename =' + quotedstr((FileName));
   fWorkQuery.Open;
-  if fWorkQuery.RecordCount > 0 then
+  if not fWorkQuery.EOF then
     Result := fWorkQuery.Fields[0].AsInteger
   else
     Result := -1;
@@ -825,8 +840,9 @@ begin
   fWorkQuery.Close;
   fWorkQuery.SQL.Text := 'select ID, FileSize, FileDate  from songs where filename =' + quotedstr((FileName));
   fWorkQuery.Open;
-  if fWorkQuery.RecordCount > 0 then
+  if not fWorkQuery.EOF then
   begin
+    Result.ID := fWorkQuery.Fields[0].AsInteger;
     Result.Size := fWorkQuery.Fields[1].AsLargeInt;
     Result.ModifyDate := fWorkQuery.Fields[2].AsFloat;
   end
@@ -841,10 +857,11 @@ begin
   fWorkQuery.Close;
   fWorkQuery.SQL.Text := 'select FileSize, FileDate  from songs where id =' + IntToStr(id);
   fWorkQuery.Open;
-  if fWorkQuery.RecordCount > 0 then
+  if not fWorkQuery.EOF then
   begin
     Result.Size := fWorkQuery.Fields[0].AsLargeInt;
     Result.ModifyDate := fWorkQuery.Fields[1].AsFloat;
+    Result.Id := ID;
   end
   else
     Result.Size := -1;
@@ -886,7 +903,7 @@ begin
   fWorkQuery.Close;
   fWorkQuery.SQL.Text := 'select * from songs where id =' + IntToStr(ID);
   fWorkQuery.Open;
-  if fWorkQuery.RecordCount = 0 then
+  if fWorkQuery.EOF then
     Result.ID := -1
   else
     Result    := TagsFromTable(fWorkQuery);
@@ -903,7 +920,7 @@ begin
 
   Result := TExtendedInfo.Create;
 
-  if fWorkQuery.RecordCount = 0 then
+  if fWorkQuery.EOF then
   begin
     Result.Id := -1;
     Result.PlayCount := -1;

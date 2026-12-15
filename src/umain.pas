@@ -3043,7 +3043,6 @@ begin
 
   h := THackGrid(sgPlayList);
 
-
   Diffs := h.gcache.ClientWidth - h.gcache.FixedWidth - TotalSize - 1;
 
   Steps   := diffs div HighP;// VisibleCount;
