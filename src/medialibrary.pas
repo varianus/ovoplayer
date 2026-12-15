@@ -222,6 +222,25 @@ const
 
   { TDirectoryScanner }
 
+
+procedure ExecSQL3(Conn: TSQLite3Connection; const aSQL: string);
+var
+  SL3Handle: Pointer;
+  err_msg: PChar;
+  msg: string;
+begin
+  SL3Handle := Conn.Handle;
+  if sqlite3_exec(SL3Handle, @aSQL[1], nil, nil, @err_msg) <> SQLITE_OK then
+  begin
+    if err_msg <> nil then
+    begin
+      msg := err_msg;
+      sqlite3_free(err_msg);
+    end;
+    raise Exception.Create('Query failed: ' + msg);
+  end;
+end;
+
 function MakeScanResult(const AStatus: TScannedStatus; const AFileName: string): RScannedItem; inline;
 begin
   Result.Status   := AStatus;
@@ -299,12 +318,12 @@ var
 begin
   fDB := TSQLite3Connection.Create(nil);
   fDB.DatabaseName := GetConfigDir + MediaLibraryName;
-  ftr := TSQLTransaction.Create(nil);
-
-  fTR.DataBase := fDB;
   fdb.Connected := True;
   for i := 1 to PRAGMAS_COUNT do
-    fdb.ExecuteDirect(PRAGMAS[i]);
+    ExecSQL3(fDb, PRAGMAS[i]);
+
+  ftr := TSQLTransaction.Create(nil);
+  fTR.DataBase := fDB;
 
   fTR.Active := True;
 
@@ -842,7 +861,7 @@ begin
   fWorkQuery.Open;
   if not fWorkQuery.EOF then
   begin
-    Result.ID := fWorkQuery.Fields[0].AsInteger;
+    Result.ID   := fWorkQuery.Fields[0].AsInteger;
     Result.Size := fWorkQuery.Fields[1].AsLargeInt;
     Result.ModifyDate := fWorkQuery.Fields[2].AsFloat;
   end
@@ -861,7 +880,7 @@ begin
   begin
     Result.Size := fWorkQuery.Fields[0].AsLargeInt;
     Result.ModifyDate := fWorkQuery.Fields[1].AsFloat;
-    Result.Id := ID;
+    Result.Id   := ID;
   end
   else
     Result.Size := -1;
