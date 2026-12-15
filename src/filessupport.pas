@@ -38,6 +38,7 @@ type
 
   TFileInfoObject = class
   public
+    ID: integer;
     info: TFileInfo;
   end;
 
