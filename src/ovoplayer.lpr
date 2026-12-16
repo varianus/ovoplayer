@@ -51,7 +51,10 @@ uses
   CustomSong,
   PlayList, PlayListManager,
   ExtendedInfo, MediaLibrary,
-  MultimediaKeys,  Config,
+  {$IFDEF MULTIMEDIA_KEYS}
+  MultimediaKeys,
+  {$ENDIF}
+  Config,
   BaseTypes, coreinterfaces, GUIBackEnd,
 
   // Audio Engines
@@ -97,9 +100,14 @@ uses
   ImagesSupport, netsupport, guiconfig, SimpleSingleInstance,
   equalizerband, uequalizer, equalizer, backendconfig, uscanresult, ovocomponents;
 
+{.$DEFINE MEMLEAKDUMP}
 
 {$R *.res}
 begin
+  {$IFDEF MEMLEAKDUMP}
+   SetHeapTraceOutput('heaptrace.log');
+  {$ENDIF}
+
   CheckRestarting(Application);
 
   Application.SingleInstanceClass:= DefaultSingleInstanceClass;
