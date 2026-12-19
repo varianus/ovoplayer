@@ -83,6 +83,7 @@ type
   private
     fPadding: Integer;
     fTotalSize: DWORD;
+    fTagUnsync: boolean;
     procedure DecodeFrameToImage(Frame: TID3Frame; Image: TImageElement);
     procedure LoadLazyImage(Sender: TObject);
     function GetRealSize: DWord;
@@ -115,7 +116,7 @@ const
 
 implementation
 
-uses CommonFunctions, ID3v1Genres, lazutf8, LazUTF16;
+uses CommonFunctions, ID3v1Genres, lazutf8, LazUTF16, zstream;
 
 type
 
@@ -322,7 +323,7 @@ begin
     id := string(Header.ID);
     if not IsValid(ID) then
       exit; // Corruption protection
-    Flags := Header.Flags;
+    Flags := BEToN(Header.Flags);
     if Version >= TAG_VERSION_2_4 then
       DataSize := SyncSafe_Decode(Header.Size)
     else
@@ -664,6 +665,7 @@ begin
   Version := header.Version and $FF;
   fTotalSize := SyncSafe_Decode(header.size);
   fPadding := fTotalSize;
+  fTagUnsync := False;
   Stop := False;
   UnsyncStream := nil;
   TagStream := AStream;
@@ -673,6 +675,7 @@ begin
     begin
       if (header.Flags and $80) <> 0 then
       begin
+        fTagUnsync := True;
         SetLength(RawBuf, fTotalSize);
         AStream.Read(RawBuf[0], fTotalSize);
         UnsyncStream := TMemoryStream.Create;
@@ -760,7 +763,7 @@ begin
           Stop := True;
         end;
         if not stop then
-          Dec(fPadding, Frame.Size);
+          Dec(fPadding, HeaderInfo.DataSize);
       end;
     end;
   finally
@@ -803,7 +806,7 @@ begin
   if (EncodingByte = $01) or (EncodingByte = $02) then
   begin
     I := 5;
-    while I < (size - 1) do
+    while I + 1 <= size do
     begin
       if (Data[I] = #00) and (Data[I + 1] = #00) then
       begin
@@ -816,18 +819,23 @@ begin
     if SeparatorIdx <> -1 then
     begin
       DescBytes    := Copy(Data, 5, SeparatorIdx - 5);
-      CommentBytes := Copy(Data, SeparatorIdx + 2, (size - SeparatorIdx + 2));
+      if SeparatorIdx + 2 <= size then
+        CommentBytes := Copy(Data, SeparatorIdx + 2, size - SeparatorIdx - 1)
+      else
+        SetLength(CommentBytes, 0);
     end
     else
     begin
-      DescBytes := Copy(Data, 5, Size - 5);
+      if size >= 5 then
+        DescBytes := Copy(Data, 5, size - 4)
+      else
+        SetLength(DescBytes, 0);
       SetLength(CommentBytes, 0);
     end;
   end
   else
-
   begin
-    for I := 5 to (size - 1) do
+    for I := 5 to size do
       if Data[I] = #00 then
       begin
         SeparatorIdx := I;
@@ -837,11 +845,17 @@ begin
     if SeparatorIdx <> -1 then
   begin
       DescBytes    := Copy(Data, 5, SeparatorIdx - 5);
-      CommentBytes := Copy(Data, SeparatorIdx + 1, (size - SeparatorIdx + 1));
+      if SeparatorIdx + 1 <= size then
+        CommentBytes := Copy(Data, SeparatorIdx + 1, size - SeparatorIdx)
+      else
+        SetLength(CommentBytes, 0);
   end
   else
   begin
-      DescBytes := Copy(Data, 5, Size - 5);
+      if size >= 5 then
+        DescBytes := Copy(Data, 5, size - 4)
+      else
+        SetLength(DescBytes, 0);
       SetLength(CommentBytes, 0);
     end;
   end;
@@ -1043,7 +1057,7 @@ begin
       header.Size := SyncSafe_Encode(fSize)
     else
       Header.Size := NtoBE(fSize);
-    Header.Flags := fFlags;
+    Header.Flags := NtoBE(Word(fFlags));
     headsize := 10;
     AStream.Write(Header, headsize);
   end
@@ -1062,17 +1076,189 @@ begin
 end;
 
 function TID3Frame.ReadFromStream(AStream: TStream; ExtInfo: pointer = nil): boolean;
+const
+  MAX_DECOMP_SIZE = 64 * 1024 * 1024;
 var
   HeaderInfo: RHeaderInfo;
+  RawData, UnsyncBuf: array of byte;
+  ActualRead, BytesRead: LongInt;
+  TagVer: word;
+  TagUnsync, HasGroupID, IsCompressed, IsEncrypted, IsFrameUnsync, HasDataLen: boolean;
+  FrameFlags: Word;
+  Offset, PayloadLen, ExpectedSize, i, OutIdx: DWord;
+  InStream: TReadOnlyMemoryStream;
+  DecompStream: TDecompressionStream;
+  OutStream: TMemoryStream;
+  Chunk: array[0..16383] of byte;
 begin
-  Result     := False;
+  Result := False;
   HeaderInfo := RHeaderInfo(ExtInfo^);
-  SetLength(Data, HeaderInfo.DataSize + 1);
-  FillByte(Data[1], HeaderInfo.DataSize + 1, 0);
-  AStream.Read(Data[1], HeaderInfo.DataSize);
+  if HeaderInfo.DataSize <= 0 then
+    Exit;
+
+  SetLength(RawData, HeaderInfo.DataSize);
+  ActualRead := AStream.Read(RawData[0], HeaderInfo.DataSize);
+  if ActualRead <= 0 then
+    Exit;
+  if ActualRead < HeaderInfo.DataSize then
+    SetLength(RawData, ActualRead);
+
   ID := HeaderInfo.ID;
   fFlags := 0;
-  fSize  := HeaderInfo.DataSize;
+  FrameFlags := Word(HeaderInfo.Flags);
+
+  TagVer := TAG_VERSION_2_3;
+  TagUnsync := False;
+  if Assigned(Tagger) and (Tagger is TID3Tags) then
+  begin
+    TagVer := TID3Tags(Tagger).Version;
+    TagUnsync := TID3Tags(Tagger).fTagUnsync;
+  end;
+
+  IsCompressed := False;
+  IsEncrypted := False;
+  IsFrameUnsync := False;
+  HasGroupID := False;
+  HasDataLen := False;
+  ExpectedSize := 0;
+
+  if TagVer = TAG_VERSION_2_3 then
+  begin
+    IsCompressed := (FrameFlags and $0080) <> 0;
+    IsEncrypted := (FrameFlags and $0040) <> 0;
+    HasGroupID := (FrameFlags and $0020) <> 0;
+  end
+  else if TagVer >= TAG_VERSION_2_4 then
+  begin
+    HasGroupID := (FrameFlags and $0040) <> 0;
+    IsCompressed := (FrameFlags and $0008) <> 0;
+    IsEncrypted := (FrameFlags and $0004) <> 0;
+    IsFrameUnsync := (FrameFlags and $0002) <> 0;
+    HasDataLen := (FrameFlags and $0001) <> 0;
+  end;
+
+  if IsFrameUnsync and (not TagUnsync) then
+  begin
+    SetLength(UnsyncBuf, Length(RawData));
+    OutIdx := 0;
+    i := 0;
+    while i < DWord(Length(RawData)) do
+    begin
+      UnsyncBuf[OutIdx] := RawData[i];
+      Inc(OutIdx);
+      if (RawData[i] = $FF) and (i + 1 < DWord(Length(RawData))) and (RawData[i + 1] = $00) then
+        Inc(i, 2)
+      else
+        Inc(i);
+    end;
+    SetLength(UnsyncBuf, OutIdx);
+    RawData := UnsyncBuf;
+  end;
+
+  Offset := 0;
+  PayloadLen := DWord(Length(RawData));
+
+  if TagVer = TAG_VERSION_2_3 then
+  begin
+    if IsCompressed then
+    begin
+      if Offset + 4 > PayloadLen then
+        Exit;
+      ExpectedSize := (DWord(RawData[Offset]) shl 24) or
+                      (DWord(RawData[Offset + 1]) shl 16) or
+                      (DWord(RawData[Offset + 2]) shl 8) or
+                      DWord(RawData[Offset + 3]);
+      Inc(Offset, 4);
+    end;
+    if IsEncrypted then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+    if HasGroupID then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+  end
+  else if TagVer >= TAG_VERSION_2_4 then
+  begin
+    if HasGroupID then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+    if IsEncrypted then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+    if HasDataLen then
+    begin
+      if Offset + 4 > PayloadLen then
+        Exit;
+      ExpectedSize := ((DWord(RawData[Offset]) and $7F) shl 21) or
+                      ((DWord(RawData[Offset + 1]) and $7F) shl 14) or
+                      ((DWord(RawData[Offset + 2]) and $7F) shl 7) or
+                      (DWord(RawData[Offset + 3]) and $7F);
+      Inc(Offset, 4);
+    end;
+  end;
+
+  if IsCompressed and (not IsEncrypted) and (Offset < PayloadLen) then
+  begin
+    InStream := TReadOnlyMemoryStream.Create(@RawData[Offset], PayloadLen - Offset);
+    OutStream := TMemoryStream.Create;
+    DecompStream := nil;
+    try
+      if (ExpectedSize > 0) and (ExpectedSize <= MAX_DECOMP_SIZE) then
+        OutStream.SetSize(ExpectedSize);
+      OutStream.Position := 0;
+      try
+        DecompStream := TDecompressionStream.Create(InStream, False);
+        repeat
+          BytesRead := DecompStream.Read(Chunk[0], SizeOf(Chunk));
+          if BytesRead > 0 then
+          begin
+            if OutStream.Position + BytesRead > MAX_DECOMP_SIZE then
+              Break;
+            OutStream.WriteBuffer(Chunk[0], BytesRead);
+          end;
+        until BytesRead = 0;
+        fSize := DWord(OutStream.Position);
+        SetLength(Data, fSize + 1);
+        if fSize > 0 then
+          Move(PByte(OutStream.Memory)^, Data[1], fSize);
+        Data[fSize + 1] := #0;
+      except
+        fSize := 0;
+        SetLength(Data, 0);
+      end;
+    finally
+      DecompStream.Free;
+      OutStream.Free;
+      InStream.Free;
+    end;
+    Result := True;
+    Exit;
+  end;
+
+  if PayloadLen > Offset then
+  begin
+    fSize := PayloadLen - Offset;
+    SetLength(Data, fSize + 1);
+    Move(RawData[Offset], Data[1], fSize);
+    Data[fSize + 1] := #0;
+  end
+  else
+  begin
+    fSize := 0;
+    SetLength(Data, 0);
+  end;
   Result := True;
 end;
 

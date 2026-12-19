@@ -176,16 +176,17 @@ end;
 
 function TWMAFrame.GetAsString: string;
 var
-  CharCount: integer;
+  CharCount, Len: integer;
 begin
   case DataType of
     0:
     begin
       CharCount := Length(fValue) div SizeOf(WideChar);
-      while (CharCount > 0) and (PWord(@fValue[(CharCount - 1) * SizeOf(WideChar)])^ = 0) do
-        Dec(CharCount);
-      if CharCount > 0 then
-        Result := Utf16toUtf8(@fValue[0], CharCount)
+      Len := 0;
+      while (Len < CharCount) and (PWord(@fValue[Len * SizeOf(WideChar)])^ <> 0) do
+        Inc(Len);
+      if Len > 0 then
+        Result := Utf16toUtf8(@fValue[0], Len)
       else
         Result := '';
     end;
@@ -245,7 +246,7 @@ end;
 function TWMAFrame.ReadFromStream(AStream: TStream;ExtInfo:pointer=nil): boolean;
 var
   DataLength: word;
-  CharCount: integer;
+  CharCount, Len: integer;
   tmpValue: array of ansichar;
 begin
   Result := False;
@@ -259,10 +260,11 @@ begin
     AStream.ReadBuffer(tmpValue[0], DataLength);
   DataType := AStream.ReadWord;
   CharCount := DataLength div SizeOf(WideChar);
-  while (CharCount > 0) and (PWord(@tmpValue[(CharCount - 1) * SizeOf(WideChar)])^ = 0) do
-    Dec(CharCount);
-  if CharCount > 0 then
-    ID := UTF16ToUTF8(@tmpValue[0], CharCount)
+  Len := 0;
+  while (Len < CharCount) and (PWord(@tmpValue[Len * SizeOf(WideChar)])^ <> 0) do
+    Inc(Len);
+  if Len > 0 then
+    ID := UTF16ToUTF8(@tmpValue[0], Len)
   else
     ID := '';
 

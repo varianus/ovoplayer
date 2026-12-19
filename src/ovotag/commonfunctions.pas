@@ -296,16 +296,16 @@ end;
 
 function ExtractString_UTF16(p: pbyte; size: cardinal; Encoding:byte): string;
 var
-  l, i: cardinal;
+  l, i, charCount, len: cardinal;
   be: boolean;
+  pw: pword;
   ws: widestring = '';
 begin
   size := size and $fffffffe;
   l    := size;
   if l = 0 then
-    be := False
-  else
-  begin
+    Exit('');
+
     if pword(p)^ = $feff then
     begin
       be := False;
@@ -321,21 +321,32 @@ begin
     end
     else
       be := Encoding = 2;
-  end;
 
-  L := ((L + 1) div 2) * 2;     // Ensure an even number of byte if
-  setlength(ws, l div 2);   // endian conversion is needed
+  charCount := l div 2;
+  if charCount = 0 then
+    Exit('');
+
+  len := 0;
+  pw := pword(p);
+  while (len < charCount) and (pw^ <> 0) do
+  begin
+    Inc(len);
+    Inc(pw);
+  end;
+  if len = 0 then
+    Exit('');
+
+  setlength(ws, len);
   if be then
   begin
-    for i := 1 to l div 2 do
+    for i := 1 to len do
     begin
       word(ws[i]) := BeToN(pword(p)^);
       Inc(p, 2);
     end;
   end
   else
-  if l > 1 then
-    move(p^, ws[1], l);
+    move(p^, ws[1], len * 2);
 
   Result := UTF16ToUTF8(ws);
 

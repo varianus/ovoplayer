@@ -270,7 +270,8 @@ var
   Info: TFileInfo;
 begin
   Info := Medialibrary.FileInfoFromFullName(CurrSong);
-  CurrInfo.Id := Info.ID;
+  CurrInfo.Info.ID := Info.ID;
+  CurrInfo.ID := Info.ID;
 
   if not MediaLibrary.fFullScan and
     (info = CurrInfo.info) then
@@ -866,7 +867,11 @@ begin
     Result.ModifyDate := fWorkQuery.Fields[2].AsFloat;
   end
   else
-    Result.Size := -1;
+    begin
+      Result.ID := -1;
+      Result.Size := -1;
+
+    end;
   fWorkQuery.Close;
 
 end;

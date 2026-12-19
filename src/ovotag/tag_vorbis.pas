@@ -63,7 +63,10 @@ uses CommonFunctions, base64;
 
 function TVorbisFrame.GetAsString: string;
 begin
-  Result:=fValue;
+  if fValue <> '' then
+    Result := ExtractString_UTF8(PByte(@fValue[1]), Length(fValue))
+  else
+    Result := '';
 end;
 
 procedure TVorbisFrame.SetAsString(const AValue: string);

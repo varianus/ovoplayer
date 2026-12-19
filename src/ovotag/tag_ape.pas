@@ -78,7 +78,11 @@ uses
 function TAPEFrame.GetAsString: string;
 begin
   case DataType of
-    0: Result := fValue;
+    0:
+      if fValue <> '' then
+        Result := ExtractString_UTF8(PByte(@fValue[1]), Length(fValue))
+      else
+        Result := '';
     1: Result := '<bytes>';
   else
     result := '<unsupported>';

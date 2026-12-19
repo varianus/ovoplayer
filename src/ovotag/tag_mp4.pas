@@ -86,7 +86,7 @@ begin
 
   TypeFlag := fFlags and $00ffffff;
   if TypeFlag = 1 then
-    Result := Data
+    Result := ExtractString_UTF8(PByte(@Data[1]), Length(Data))
   else if TypeFlag = 2 then
     Result := ExtractString(2, PByte(@Data[1]), Length(Data))
   else if (TypeFlag = 0) or (TypeFlag = 21) then
