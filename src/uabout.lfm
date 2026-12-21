@@ -2,12 +2,13 @@ object fAbout: TfAbout
   Left = 585
   Height = 253
   Top = 266
-  Width = 422
+  Width = 475
   BorderStyle = bsDialog
   Caption = 'About'
   ClientHeight = 253
-  ClientWidth = 422
+  ClientWidth = 475
   Font.Height = -12
+  LCLVersion = '5.99.0.0'
   OnShow = FormShow
   object Image1: TImage
     Left = 0
@@ -391,7 +392,7 @@ object fAbout: TfAbout
     Left = 101
     Height = 32
     Top = 8
-    Width = 316
+    Width = 369
     Alignment = taCenter
     Anchors = [akTop, akLeft, akRight]
     AutoSize = False
@@ -404,7 +405,7 @@ object fAbout: TfAbout
     Left = 101
     Height = 17
     Top = 66
-    Width = 316
+    Width = 369
     Alignment = taCenter
     Anchors = [akTop, akLeft, akRight]
     AutoSize = False
@@ -418,8 +419,9 @@ object fAbout: TfAbout
     Left = 101
     Height = 17
     Top = 159
-    Width = 316
+    Width = 369
     Alignment = taCenter
+    Anchors = [akTop, akLeft, akRight]
     AutoSize = False
     Caption = '(C) 2011, Marco Caselli <marcocas@gmail.com>'
     ParentColor = False
@@ -428,7 +430,7 @@ object fAbout: TfAbout
     Left = 101
     Height = 17
     Top = 43
-    Width = 316
+    Width = 369
     Alignment = taCenter
     Anchors = [akTop, akLeft, akRight]
     AutoSize = False
@@ -439,11 +441,13 @@ object fAbout: TfAbout
     Left = 101
     Height = 17
     Top = 186
-    Width = 316
+    Width = 370
     Alignment = taCenter
+    Anchors = [akTop, akLeft, akRight]
     AutoSize = False
     Caption = 'http://ovoplayer.altervista.org/'
-    Font.Color = clHotLight
+    Color = clWindowText
+    Font.Color = clBtnText
     Font.Height = -12
     ParentColor = False
     ParentFont = False
@@ -452,7 +456,7 @@ object fAbout: TfAbout
     OnMouseLeave = lHomePageMouseLeave
   end
   object bClose: TBitBtn
-    Left = 347
+    Left = 400
     Height = 26
     Top = 222
     Width = 71
@@ -461,25 +465,26 @@ object fAbout: TfAbout
     DefaultCaption = True
     Kind = bkClose
     ModalResult = 11
-    OnClick = bCloseClick
     TabOrder = 0
+    OnClick = bCloseClick
   end
   object bLicense: TBitBtn
-    Left = 250
+    Left = 303
     Height = 26
     Top = 222
     Width = 66
     Anchors = [akRight, akBottom]
     Caption = '&License'
-    OnClick = bLicenseClick
     TabOrder = 1
+    OnClick = bLicenseClick
   end
   object lbBuildEnv: TLabel
     Left = 101
     Height = 17
     Top = 112
-    Width = 316
+    Width = 376
     Alignment = taCenter
+    Anchors = [akTop, akLeft, akRight]
     AutoSize = False
     Caption = 'Lazarus'
     ParentColor = False
@@ -488,8 +493,9 @@ object fAbout: TfAbout
     Left = 102
     Height = 17
     Top = 134
-    Width = 316
+    Width = 373
     Alignment = taCenter
+    Anchors = [akTop, akLeft, akRight]
     AutoSize = False
     Caption = 'Engine'
     ParentColor = False

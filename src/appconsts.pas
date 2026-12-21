@@ -36,12 +36,11 @@ const
   DisplayAppName = 'OvoPlayer';
   AppVersion = {$i version.inc};
   BuildDate = {$I %DATE%};
-  lazVersion  = lcl_version;         // Lazarus version (major.minor.micro)
+  LazarusVersion  = lcl_version;         // Lazarus version (major.minor.micro)
 //  lazRevision = RevisionStr;         // Lazarus SVN revision
   fpcVersion  = {$I %FPCVERSION%};   // FPC version (major.minor.micro)
   TargetCPU   = {$I %FPCTARGETCPU%}; // Target CPU of FPC
   TargetOS    = {$I %FPCTARGETOS%};  // Target Operating System of FPC
-
 
   AppName  = 'ovoplayer';
   DefaultResourceDirectory = '/usr/share/' + AppName + '/';
@@ -86,7 +85,7 @@ Resourcestring
 
   // About Dialog
   rVersionString = 'Version: %0:s (Date %2:s)';
-  rBuildEnv = 'Build environment: Lazarus %0:s  FPC %1:s';
+  rBuildEnv = 'Build environment: Lazarus %0:s  FPC %1:s  Widgets: %s';
   rCurrentEngine = 'Current audio engine: %s';
 
 

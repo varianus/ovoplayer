@@ -25,7 +25,7 @@ msgstr ""
 
 #: appconsts.rbuildenv
 #, object-pascal-format
-msgid "Build environment: Lazarus %0:s  FPC %1:s"
+msgid "Build environment: Lazarus %0:s  FPC %1:s  Widgets: %s"
 msgstr ""
 
 #: appconsts.rcurrentengine

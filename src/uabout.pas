@@ -61,7 +61,7 @@ var
 
 implementation
 
-uses AppConsts, lclintf, GUIBackEnd;
+uses AppConsts, lclintf, GUIBackEnd, lazversion;
 {$R *.lfm}
 
 { TfAbout }
@@ -71,7 +71,7 @@ procedure TfAbout.FormShow(Sender: TObject);
 //  i:Integer;
 begin
   lVersion.caption     := format (rVersionString,[AppVersion, ovoRevision, BuildDate]);
-  lbBuildEnv.Caption   := format (rBuildEnv,[lazVersion, fpcVersion]);
+  lbBuildEnv.Caption   := format (rBuildEnv,[LazarusVersion, fpcVersion, GetLCLWidgetTypeName]);
   lbEngine.Caption     := format (rCurrentEngine, [BackEnd.AudioEngine.GetEngineName]);
 
   //for i := 0 to ComponentCount -1 do
