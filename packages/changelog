@@ -1,7 +1,27 @@
-ovoplayer (1.3.0) UNSTABLE; urgency=low
+ovoplayer (1.5.0) UNSTABLE; urgency=low
+
+  * Use last release of OvoTag library
+  * Faster scanning of media library
+
+ -- Marco Caselli <marcocas@gmail.com>  Thu, 22 Dec 2026 15:00:00 +0100
+
+ovoplayer (1.4.0) stable; urgency=low
+
+  * Add a welcome screen for new users
+  * Allow to pause player when screen is locked ( for now windows only)
+  * Migrate network protocol to WebSocket
+  * HiDPI support
+  * Save equalizer preset
+  * Refactor of audio tag reading/writing code
+
+ -- Marco Caselli <marcocas@gmail.com>  Thu, 27 Jul 2025 14:00:00 +0100
+
+ovoplayer (1.3.0) stable; urgency=low
 
   * Automatic Playlist. Create a playlist with extensive filtering/search capabilities
   * Add support for GStreamer 1.0, if installed
+  * Add play/enqueue action to file system browser
+  * Retrieve version info from audio engines
 
  -- Marco Caselli <marcocas@gmail.com>  Thu, 15 Dec 2016 13:00:00 +0100
 
