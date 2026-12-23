@@ -30,7 +30,7 @@ unit mpris2;
 interface
 
 uses
-  Classes, SysUtils,
+  Classes, SysUtils, BaseUnix,
   DBUS, ctypes, BaseTypes, coreinterfaces, netsupport;
 
 type
@@ -42,6 +42,7 @@ type
   private
     FOwner: TMpris2;
     FConnection: PDBusConnection;
+    procedure DrainOutgoing;
   protected
     procedure Execute; override;
   public
@@ -57,7 +58,14 @@ type
     FThread: TMprisThread;
     FLock: TRTLCriticalSection;
     FPendingMessages: TFPList;
+    FOutgoingMessages: TFPList;
+    FWakePipe: TFilDes;
     FActive: Boolean;
+    function OpenWakePipe: Boolean;
+    procedure CloseWakePipe;
+    procedure WakeThread;
+    procedure DrainWakePipe;
+    procedure QueueOutgoing(AMessage: PDBusMessage);
     procedure EnqueueMessage(AMessage: PDBusMessage);
     procedure DrainQueue;
     procedure HandleMessage(AMessage: PDBusMessage);
@@ -68,7 +76,6 @@ type
     procedure AppendPlayerProperties(DictIter: PDBusMessageIter);
     procedure SendEmptyReply(AMessage: PDBusMessage);
     procedure SendErrorReply(AMessage: PDBusMessage; AErrorName, AErrorText: PChar);
-    procedure mpris_send_signal_PlaybackStatus;
     procedure mpris_send_signal_Seeked;
     procedure mpris_send_signal_Updated_Metadata;
     procedure mpris_send_signal_VolumeChanged;
@@ -383,7 +390,7 @@ begin
   dbus_message_iter_open_container(MessageIter, DBUS_TYPE_VARIANT, 'a{sv}', @VarIter);
   dbus_message_iter_open_container(@VarIter, DBUS_TYPE_ARRAY, '{sv}', @DictIter);
 
-  // Verify unit: Duration is assumed milliseconds here (* 1000 -> microseconds).
+  // Duration is in milliseconds (* 1000 -> microseconds).
   AppendDictInt64(@DictIter, 'mpris:length', Int64(Tags.Duration) * 1000);
 
   // D-Bus object paths cannot contain '-'.
@@ -495,16 +502,98 @@ begin
   FOwner := AOwner;
   FConnection := AConnection;
   FreeOnTerminate := False;
-  // Create suspended so FOwner.FThread is assigned before Execute starts.
   inherited Create(True);
 end;
 
-procedure TMprisThread.Execute;
+procedure TMprisThread.DrainOutgoing;
+var
+  LocalList: TFPList;
+  I: Integer;
+  Msg: PDBusMessage;
 begin
-  while (not Terminated) and (FConnection <> nil) do
+  LocalList := TFPList.Create;
+  try
+    EnterCriticalSection(FOwner.FLock);
+    try
+      for I := 0 to FOwner.FOutgoingMessages.Count - 1 do
+        LocalList.Add(FOwner.FOutgoingMessages[I]);
+      FOwner.FOutgoingMessages.Clear;
+    finally
+      LeaveCriticalSection(FOwner.FLock);
+    end;
+
+    for I := 0 to LocalList.Count - 1 do
+    begin
+      Msg := PDBusMessage(LocalList[I]);
+      if Msg <> nil then
+      begin
+        dbus_connection_send(FConnection, Msg, nil);
+        dbus_message_unref(Msg);
+      end;
+    end;
+  finally
+    LocalList.Free;
+  end;
+end;
+
+procedure TMprisThread.Execute;
+var
+  DbusFd, PollRes: cint;
+  Fds: array[0..1] of TPollFD;
+begin
+  if FConnection = nil then
+    Exit;
+
+  DbusFd := -1;
+  if dbus_connection_get_unix_fd(FConnection, @DbusFd) = 0 then
+    DbusFd := -1;
+
+  while not Terminated do
   begin
-    if dbus_connection_read_write_dispatch(FConnection, 100) = 0 then
+    DrainOutgoing;
+    dbus_connection_flush(FConnection);
+
+    while (not Terminated) and
+          (dbus_connection_dispatch(FConnection) = DBUS_DISPATCH_DATA_REMAINS) do
+      ;
+
+    if Terminated or (dbus_connection_get_is_connected(FConnection) = 0) then
       Break;
+
+    if DbusFd < 0 then
+    begin
+      if dbus_connection_read_write_dispatch(FConnection, 20) = 0 then
+        Break;
+      Continue;
+    end;
+
+    Fds[0].fd := DbusFd;
+    Fds[0].events := POLLIN;
+    if dbus_connection_has_messages_to_send(FConnection) <> 0 then
+      Fds[0].events := Fds[0].events or POLLOUT;
+    Fds[0].revents := 0;
+
+    Fds[1].fd := FOwner.FWakePipe[0];
+    Fds[1].events := POLLIN;
+    Fds[1].revents := 0;
+
+    PollRes := fpPoll(@Fds[0], 2, 250);
+    if PollRes < 0 then
+    begin
+      if fpgeterrno = ESysEINTR then
+        Continue
+      else
+        Break;
+    end;
+
+    if (Fds[1].revents and POLLIN) <> 0 then
+      FOwner.DrainWakePipe;
+
+    if (Fds[0].revents and (POLLHUP or POLLERR or POLLNVAL)) <> 0 then
+      Break;
+
+    if (Fds[0].revents and (POLLIN or POLLOUT)) <> 0 then
+      dbus_connection_read_write(FConnection, 0);
   end;
 end;
 
@@ -517,7 +606,10 @@ begin
   fBackEnd := nil;
   FThread := nil;
   FActive := False;
+  FWakePipe[0] := -1;
+  FWakePipe[1] := -1;
   FPendingMessages := TFPList.Create;
+  FOutgoingMessages := TFPList.Create;
   InitCriticalSection(FLock);
 end;
 
@@ -525,8 +617,84 @@ destructor TMpris2.Destroy;
 begin
   DeActivate;
   FreeAndNil(FPendingMessages);
+  FreeAndNil(FOutgoingMessages);
   DoneCriticalSection(FLock);
   inherited Destroy;
+end;
+
+function TMpris2.OpenWakePipe: Boolean;
+var
+  Flags: cint;
+begin
+  CloseWakePipe;
+  Result := fpPipe(FWakePipe) = 0;
+  if not Result then
+    Exit;
+
+  Flags := fpFcntl(FWakePipe[0], F_GETFL, 0);
+  if Flags >= 0 then
+    fpFcntl(FWakePipe[0], F_SETFL, Flags or O_NONBLOCK);
+
+  Flags := fpFcntl(FWakePipe[1], F_GETFL, 0);
+  if Flags >= 0 then
+    fpFcntl(FWakePipe[1], F_SETFL, Flags or O_NONBLOCK);
+end;
+
+procedure TMpris2.CloseWakePipe;
+begin
+  if FWakePipe[0] >= 0 then
+  begin
+    fpClose(FWakePipe[0]);
+    FWakePipe[0] := -1;
+  end;
+  if FWakePipe[1] >= 0 then
+  begin
+    fpClose(FWakePipe[1]);
+    FWakePipe[1] := -1;
+  end;
+end;
+
+procedure TMpris2.WakeThread;
+var
+  B: Byte;
+begin
+  if FWakePipe[1] >= 0 then
+  begin
+    B := 1;
+    fpWrite(FWakePipe[1], @B, 1);
+  end;
+end;
+
+procedure TMpris2.DrainWakePipe;
+var
+  Buf: array[0..63] of Byte;
+begin
+  if FWakePipe[0] >= 0 then
+  begin
+    while fpRead(FWakePipe[0], @Buf[0], SizeOf(Buf)) > 0 do
+      ;
+  end;
+end;
+
+procedure TMpris2.QueueOutgoing(AMessage: PDBusMessage);
+begin
+  if AMessage = nil then
+    Exit;
+
+  if not FActive then
+  begin
+    dbus_message_unref(AMessage);
+    Exit;
+  end;
+
+  EnterCriticalSection(FLock);
+  try
+    FOutgoingMessages.Add(AMessage);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+
+  WakeThread;
 end;
 
 function TMpris2.Activate(BackEnd: IBackEnd): Boolean;
@@ -541,6 +709,12 @@ begin
   if FActive then
     DeActivate;
 
+  if not OpenWakePipe then
+  begin
+    DebugLn('Failed to create MPRIS wakeup pipe');
+    Exit;
+  end;
+
   fBackEnd := BackEnd;
 
   if dbus_threads_init_default() = 0 then
@@ -552,6 +726,7 @@ begin
   begin
     DebugLn('Failed to open connection to session message bus: %s', [Error.message]);
     dbus_error_free(@Error);
+    CloseWakePipe;
     fBackEnd := nil;
     Exit;
   end;
@@ -612,15 +787,16 @@ begin
   if Assigned(FThread) then
   begin
     FThread.Terminate;
+    WakeThread;
     FThread.WaitFor;
     TThread.RemoveQueuedEvents(FThread);
     FreeAndNil(FThread);
   end;
 
-  if Assigned(FPendingMessages) then
-  begin
-    EnterCriticalSection(FLock);
-    try
+  EnterCriticalSection(FLock);
+  try
+    if Assigned(FPendingMessages) then
+    begin
       for I := 0 to FPendingMessages.Count - 1 do
       begin
         Msg := PDBusMessage(FPendingMessages[I]);
@@ -628,9 +804,20 @@ begin
           dbus_message_unref(Msg);
       end;
       FPendingMessages.Clear;
-    finally
-      LeaveCriticalSection(FLock);
     end;
+
+    if Assigned(FOutgoingMessages) then
+    begin
+      for I := 0 to FOutgoingMessages.Count - 1 do
+      begin
+        Msg := PDBusMessage(FOutgoingMessages[I]);
+        if Msg <> nil then
+          dbus_message_unref(Msg);
+      end;
+      FOutgoingMessages.Clear;
+    end;
+  finally
+    LeaveCriticalSection(FLock);
   end;
 
   if Assigned(mpris_connection) then
@@ -654,6 +841,8 @@ begin
     dbus_connection_unref(mpris_connection);
     mpris_connection := nil;
   end;
+
+  CloseWakePipe;
 
   if Assigned(fBackEnd) then
   begin
@@ -723,11 +912,7 @@ var
 begin
   Reply := dbus_message_new_method_return(AMessage);
   if Reply <> nil then
-  begin
-    dbus_connection_send(mpris_connection, Reply, nil);
-    dbus_connection_flush(mpris_connection);
-    dbus_message_unref(Reply);
-  end;
+    QueueOutgoing(Reply);
 end;
 
 procedure TMpris2.SendErrorReply(AMessage: PDBusMessage; AErrorName, AErrorText: PChar);
@@ -736,11 +921,7 @@ var
 begin
   Reply := dbus_message_new_error(AMessage, AErrorName, AErrorText);
   if Reply <> nil then
-  begin
-    dbus_connection_send(mpris_connection, Reply, nil);
-    dbus_connection_flush(mpris_connection);
-    dbus_message_unref(Reply);
-  end;
+    QueueOutgoing(Reply);
 end;
 
 procedure TMpris2.AppendRootProperties(DictIter: PDBusMessageIter);
@@ -754,7 +935,6 @@ begin
   AppendDictBool(DictIter, 'Fullscreen', False);
   AppendDictBool(DictIter, 'HasTrackList', False);
   AppendDictString(DictIter, 'Identity', appname);
-  // Note: MPRIS2 expects the .desktop base filename (often lowercase 'ovoplayer').
   AppendDictString(DictIter, 'DesktopEntry', appname);
 
   dbus_message_iter_open_container(DictIter, DBUS_TYPE_DICT_ENTRY, nil, @EntryIter);
@@ -780,7 +960,7 @@ begin
   AppendDictDouble(DictIter, 'Rate', 1.0);
   AppendDictDouble(DictIter, 'MinimumRate', 1.0);
   AppendDictDouble(DictIter, 'MaximumRate', 1.0);
-  // Verify unit: Position is assumed seconds here (* 1000000 -> microseconds).
+  // Position is in seconds (* 1000000 -> microseconds).
   AppendDictInt64(DictIter, 'Position', Int64(fBackEnd.Position) * 1000000);
   AppendDictBool(DictIter, 'CanGoNext', True);
   AppendDictBool(DictIter, 'CanGoPrevious', True);
@@ -834,9 +1014,7 @@ begin
     AppendPlayerProperties(@DictIter);
 
   dbus_message_iter_close_container(@Iter, @DictIter);
-  dbus_connection_send(mpris_connection, Reply, nil);
-  dbus_connection_flush(mpris_connection);
-  dbus_message_unref(Reply);
+  QueueOutgoing(Reply);
 end;
 
 procedure TMpris2.HandleGet(AMessage: PDBusMessage);
@@ -933,9 +1111,7 @@ begin
     Exit;
   end;
 
-  dbus_connection_send(mpris_connection, Reply, nil);
-  dbus_connection_flush(mpris_connection);
-  dbus_message_unref(Reply);
+  QueueOutgoing(Reply);
 end;
 
 procedure TMpris2.HandleSet(AMessage: PDBusMessage);
@@ -1030,9 +1206,7 @@ begin
     begin
       dbus_message_iter_init_append(Reply, @Iter);
       dbus_message_iter_append_basic(@Iter, DBUS_TYPE_STRING, @SVal);
-      dbus_connection_send(mpris_connection, Reply, nil);
-      dbus_connection_flush(mpris_connection);
-      dbus_message_unref(Reply);
+      QueueOutgoing(Reply);
     end;
     Exit;
   end;
@@ -1167,44 +1341,12 @@ begin
     Exit;
 
   case Kind of
-    cpStatus:
-    begin
-      mpris_send_signal_Updated_Metadata;
-      mpris_send_signal_PlaybackStatus;
-    end;
+    // Updated_Metadata already includes Metadata, CanSeek, and PlaybackStatus.
+    cpStatus,
+    cpMetadata: mpris_send_signal_Updated_Metadata;
     cpVolume: mpris_send_signal_VolumeChanged;
     cpPosition: mpris_send_signal_Seeked;
-    cpMetadata: mpris_send_signal_Updated_Metadata;
   end;
-end;
-
-procedure TMpris2.mpris_send_signal_PlaybackStatus;
-var
-  Msg: PDBusMessage;
-  Iter, DictIter, InvalidatedIter: DBusMessageIter;
-  InterfacePtr: PChar;
-begin
-  if mpris_connection = nil then
-    Exit;
-
-  Msg := dbus_message_new_signal(MPRIS_PATH, 'org.freedesktop.DBus.Properties', 'PropertiesChanged');
-  if Msg = nil then
-    Exit;
-
-  InterfacePtr := 'org.mpris.MediaPlayer2.Player';
-  dbus_message_iter_init_append(Msg, @Iter);
-  dbus_message_iter_append_basic(@Iter, DBUS_TYPE_STRING, @InterfacePtr);
-
-  dbus_message_iter_open_container(@Iter, DBUS_TYPE_ARRAY, '{sv}', @DictIter);
-  AppendDictString(@DictIter, 'PlaybackStatus', PlaybackStatusStr(fBackEnd.Status));
-  dbus_message_iter_close_container(@Iter, @DictIter);
-
-  dbus_message_iter_open_container(@Iter, DBUS_TYPE_ARRAY, 's', @InvalidatedIter);
-  dbus_message_iter_close_container(@Iter, @InvalidatedIter);
-
-  dbus_connection_send(mpris_connection, Msg, nil);
-  dbus_connection_flush(mpris_connection);
-  dbus_message_unref(Msg);
 end;
 
 procedure TMpris2.mpris_send_signal_Updated_Metadata;
@@ -1213,9 +1355,6 @@ var
   Iter, DictIter, EntryIter, InvalidatedIter: DBusMessageIter;
   InterfacePtr, KeyPtr: PChar;
 begin
-  if mpris_connection = nil then
-    Exit;
-
   Msg := dbus_message_new_signal(MPRIS_PATH, 'org.freedesktop.DBus.Properties', 'PropertiesChanged');
   if Msg = nil then
     Exit;
@@ -1240,9 +1379,7 @@ begin
   dbus_message_iter_open_container(@Iter, DBUS_TYPE_ARRAY, 's', @InvalidatedIter);
   dbus_message_iter_close_container(@Iter, @InvalidatedIter);
 
-  dbus_connection_send(mpris_connection, Msg, nil);
-  dbus_connection_flush(mpris_connection);
-  dbus_message_unref(Msg);
+  QueueOutgoing(Msg);
 end;
 
 procedure TMpris2.mpris_send_signal_Seeked;
@@ -1251,9 +1388,6 @@ var
   Iter: DBusMessageIter;
   XVal: Int64;
 begin
-  if mpris_connection = nil then
-    Exit;
-
   Msg := dbus_message_new_signal(MPRIS_PATH, 'org.mpris.MediaPlayer2.Player', 'Seeked');
   if Msg = nil then
     Exit;
@@ -1262,9 +1396,7 @@ begin
   XVal := Int64(fBackEnd.Position) * 1000000;
   dbus_message_iter_append_basic(@Iter, DBUS_TYPE_INT64, @XVal);
 
-  dbus_connection_send(mpris_connection, Msg, nil);
-  dbus_connection_flush(mpris_connection);
-  dbus_message_unref(Msg);
+  QueueOutgoing(Msg);
 end;
 
 procedure TMpris2.mpris_send_signal_VolumeChanged;
@@ -1273,9 +1405,6 @@ var
   Iter, DictIter, InvalidatedIter: DBusMessageIter;
   InterfacePtr: PChar;
 begin
-  if mpris_connection = nil then
-    Exit;
-
   Msg := dbus_message_new_signal(MPRIS_PATH, 'org.freedesktop.DBus.Properties', 'PropertiesChanged');
   if Msg = nil then
     Exit;
@@ -1291,9 +1420,7 @@ begin
   dbus_message_iter_open_container(@Iter, DBUS_TYPE_ARRAY, 's', @InvalidatedIter);
   dbus_message_iter_close_container(@Iter, @InvalidatedIter);
 
-  dbus_connection_send(mpris_connection, Msg, nil);
-  dbus_connection_flush(mpris_connection);
-  dbus_message_unref(Msg);
+  QueueOutgoing(Msg);
 end;
 
 end.
