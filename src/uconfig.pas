@@ -508,7 +508,7 @@ begin
   GuiConfigObj.InterfaceParam.CaptureMMKeys     := cbCaptureMMKeys.Checked;
   GuiConfigObj.InterfaceParam.CaptureMMkeysMode := rgKeyCaptureMode.ItemIndex;
   GuiConfigObj.InterfaceParam.EnableSoundMenu   := cbEnableSoundMenu.Checked;
-  GuiConfigObj.InterfaceParam.EnableSoundMenu   := cbPauseWhenLocked.Checked;
+  GuiConfigObj.InterfaceParam.PauseWhenLocked   := cbPauseWhenLocked.Checked;
 
 
   // PLAYLIST
@@ -559,6 +559,7 @@ begin
   cbCaptureMMKeys.Checked    := GuiConfigObj.InterfaceParam.CaptureMMKeys;
   rgKeyCaptureMode.ItemIndex := GuiConfigObj.InterfaceParam.CaptureMMkeysMode;
   cbEnableSoundMenu.Checked  := GuiConfigObj.InterfaceParam.EnableSoundMenu;
+  cbPauseWhenLocked.Checked  := GuiConfigObj.InterfaceParam.PauseWhenLocked;
 
   // PLAYLIST
   cbRestart.Checked := BackEnd.PlayListParam.Restart;
