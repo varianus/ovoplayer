@@ -1,0 +1,345 @@
+name: Preview Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      laz_ver:
+        description: "Lazarus version on SourceForge"
+        required: false
+        default: "5.0RC2"
+        type: string
+      version:
+        description: "Preview tag/version label (blank = preview-<run_number>)"
+        required: false
+        default: ""
+        type: string
+      publish_prerelease:
+        description: "Publish artifacts as a GitHub pre-release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  LAZ_VER: ${{ inputs.laz_ver }}
+  PREVIEW_VERSION: ${{ inputs.version != '' && inputs.version || format('preview-{0}', github.run_number) }}
+
+jobs:
+  build-windows:
+    name: Windows ${{ matrix.label }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: win32
+            laz_opt: "--os=win32 --cpu=i386"
+            arch_flag: "win32"
+          - label: win64
+            laz_opt: "--os=win64 --cpu=x86_64"
+            arch_flag: "win64"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Lazarus
+        shell: python
+        env:
+          LAZ_VER: ${{ env.LAZ_VER }}
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+          from urllib.parse import quote
+
+          laz_ver = os.environ["LAZ_VER"]
+          download_dir = ".laz"
+          os.makedirs(download_dir, exist_ok=True)
+
+          url = "https://sourceforge.net/projects/lazarus/files/" + quote(
+              f"Lazarus Windows 64 bits/Lazarus {laz_ver}"
+          )
+          html = subprocess.check_output(
+              ["curl", "-fsSL", url], text=True
+          )
+          assets = sorted(
+              set(re.findall(r"(https://[^\"'\s]+\.exe)/download", html)),
+              key=lambda u: ("cross" in u.lower(), u),
+          )
+          if not assets:
+              print(f"No Windows .exe installers found at {url}", file=sys.stderr)
+              sys.exit(1)
+
+          for asset in assets:
+              fname = os.path.join(download_dir, asset.split("/")[-1])
+              print(f"Downloading {asset}")
+              subprocess.check_call(["curl", "-fsSL", "-L", f"{asset}/download", "-o", fname])
+
+          installers = sorted(
+              (os.path.join(download_dir, f) for f in os.listdir(download_dir) if f.lower().endswith(".exe")),
+              key=lambda f: ("cross" in os.path.basename(f).lower(), f),
+          )
+          # Install base Lazarus first, then cross-compiler add-ons.
+          for installer in installers:
+              print(f"Installing {installer}")
+              subprocess.check_call([installer, "/VERYSILENT", r"/DIR=C:\Lazarus"])
+
+      - name: Get packages from GitHub
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Register packages in lazbuild
+        shell: bash
+        run: |
+          /c/Lazarus/lazbuild.exe --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
+          /c/Lazarus/lazbuild.exe --add-package-link dependency/ovocomponents/ovocomponents.lpk
+
+      - name: Build OvoPlayer
+        shell: bash
+        run: |
+          /c/Lazarus/lazbuild.exe ${{ matrix.laz_opt }} --build-mode=Release "src/ovoplayer.lpi"
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Package portable ZIP and Inno Setup installer
+        shell: pwsh
+        env:
+          LABEL: ${{ matrix.label }}
+          VER: ${{ env.PREVIEW_VERSION }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+
+          $exe = Get-ChildItem -Recurse -Filter "ovoplayer.exe" |
+            Where-Object { $_.FullName -notmatch "\\dist\\|\\staging\\" } |
+            Select-Object -First 1
+          if (-not $exe) {
+            throw "ovoplayer.exe not found after build"
+          }
+
+          # Adjust if additional runtime DLLs or folders need to be bundled.
+          Copy-Item $exe.FullName -Destination "staging\ovoplayer.exe" -Force
+          $zipPath = "dist\ovoplayer-$env:VER-$env:LABEL.zip"
+          Compress-Archive -Path "staging\*" -DestinationPath $zipPath -Force
+
+          $iss = Get-ChildItem -Recurse -Filter "*.iss" | Select-Object -First 1
+          if ($iss) {
+            & $env:ISCC `
+              "/O$((Resolve-Path 'dist').Path)" `
+              "/Fovoplayer-setup-$env:VER-$env:LABEL" `
+              $iss.FullName
+          } else {
+            throw "No Inno Setup (.iss) script found in repository"
+          }
+
+          Get-ChildItem dist
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovoplayer-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux-64:
+    name: Linux amd64 DEB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            wget ca-certificates libxml2-utils libdbus-glib-1-dev libgtk-3-dev \
+            dpkg-dev fakeroot
+
+      - name: Install Lazarus amd64
+        shell: python3
+        env:
+          LAZ_VER: ${{ env.LAZ_VER }}
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+          from urllib.parse import quote
+
+          laz_ver = os.environ["LAZ_VER"]
+          download_dir = ".laz"
+          os.makedirs(download_dir, exist_ok=True)
+
+          url = "https://sourceforge.net/projects/lazarus/files/" + quote(
+              f"Lazarus Linux amd64 DEB/Lazarus {laz_ver}"
+          )
+          html = subprocess.check_output(["wget", "-qO-", url], text=True)
+          assets = sorted(set(re.findall(r"(https://[^\"'\s]+\.deb)/download", html)))
+          if not assets:
+              print(f"No amd64 .deb packages found at {url}", file=sys.stderr)
+              sys.exit(1)
+
+          for asset in assets:
+              fname = os.path.join(download_dir, asset.split("/")[-1])
+              subprocess.check_call(["wget", "-q", "-O", fname, f"{asset}/download"])
+
+          debs = sorted(os.path.join(download_dir, f) for f in os.listdir(download_dir) if f.endswith(".deb"))
+          subprocess.check_call(["sudo", "dpkg", "--force-overwrite", "-i"] + debs)
+
+      - name: Get packages from GitHub
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Register packages in lazbuild
+        run: |
+          lazbuild --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
+          lazbuild --add-package-link dependency/ovocomponents/ovocomponents.lpk
+
+      - name: Build OvoPlayer and create DEB
+        env:
+          VER: ${{ env.PREVIEW_VERSION }}
+        run: |
+          lazbuild --os=linux --cpu=x86_64 --build-mode=Release "src/ovoplayer.lpi"
+          mkdir -p dist
+          if [ -f "./create_deb.sh" ]; then
+            chmod +x ./create_deb.sh
+            ./create_deb.sh
+          else
+            echo "create_deb.sh not found in repository root" >&2
+            exit 1
+          fi
+          find . -maxdepth 3 -name "*.deb" ! -path "./.laz/*" ! -path "./dist/*" -exec cp {} dist/ \;
+          ls -lh dist
+
+      - name: Upload Linux amd64 DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovoplayer-linux-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  build-linux-32:
+    name: Linux i386 DEB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Get packages from GitHub
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Build OvoPlayer and create i386 DEB in container
+        env:
+          LAZ_VER: ${{ env.LAZ_VER }}
+          VER: ${{ env.PREVIEW_VERSION }}
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e LAZ_VER="$LAZ_VER" \
+            -e VER="$VER" \
+            i386/debian:bookworm \
+            bash -euo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                wget ca-certificates python3 libxml2-utils libdbus-glib-1-dev \
+                libgtk-3-dev dpkg-dev fakeroot binutils file
+
+              python3 - <<PY
+          import os, re, subprocess, sys
+          from urllib.parse import quote
+
+          laz_ver = os.environ["LAZ_VER"]
+          download_dir = ".laz-i386"
+          os.makedirs(download_dir, exist_ok=True)
+          url = "https://sourceforge.net/projects/lazarus/files/" + quote(
+              f"Lazarus Linux i386 DEB/Lazarus {laz_ver}"
+          )
+          html = subprocess.check_output(["wget", "-qO-", url], text=True)
+          assets = sorted(set(re.findall(r"(https://[^\"'\s]+\.deb)/download", html)))
+          if not assets:
+              print(f"No i386 .deb packages found at {url}", file=sys.stderr)
+              sys.exit(1)
+          for asset in assets:
+              fname = os.path.join(download_dir, asset.split("/")[-1])
+              subprocess.check_call(["wget", "-q", "-O", fname, f"{asset}/download"])
+          debs = sorted(os.path.join(download_dir, f) for f in os.listdir(download_dir) if f.endswith(".deb"))
+          subprocess.check_call(["dpkg", "--force-overwrite", "-i"] + debs)
+          PY
+
+              lazbuild --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
+              lazbuild --add-package-link dependency/ovocomponents/ovocomponents.lpk
+              lazbuild --os=linux --cpu=i386 --build-mode=Release "src/ovoplayer.lpi"
+
+              mkdir -p dist-i386
+              if [ -f "./create_deb.sh" ]; then
+                chmod +x ./create_deb.sh
+                ./create_deb.sh
+              else
+                echo "create_deb.sh not found in repository root" >&2
+                exit 1
+              fi
+              find . -maxdepth 3 -name "*.deb" ! -path "./.laz-i386/*" ! -path "./dist-i386/*" -exec cp {} dist-i386/ \;
+              chmod -R a+rX dist-i386
+              ls -lh dist-i386
+            '
+
+      - name: Upload Linux i386 DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovoplayer-linux-i386
+          path: dist-i386/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Preview Release
+    needs: [build-windows, build-linux-64, build-linux-32]
+    if: ${{ inputs.publish_prerelease }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create preview pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.PREVIEW_VERSION }}
+          name: OvoPlayer ${{ env.PREVIEW_VERSION }}
+          prerelease: true
+          make_latest: "false"
+          generate_release_notes: true
+          files: release-assets/*
