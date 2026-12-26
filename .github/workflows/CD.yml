@@ -18,6 +18,7 @@ on:
         required: false
         default: true
         type: boolean
+  push:
 
 permissions:
   contents: read
