@@ -37,9 +37,11 @@ jobs:
           - label: win32
             laz_opt: "--os=win32 --cpu=i386"
             arch_flag: "win32"
+            laz_folder: "Lazarus Windows 32 bits"
           - label: win64
             laz_opt: "--os=win64 --cpu=x86_64"
             arch_flag: "win64"
+            laz_folder: "Lazarus Windows 64 bits"
 
     steps:
       - name: Checkout repository
@@ -48,47 +50,11 @@ jobs:
           submodules: recursive
 
       - name: Install Lazarus
-        shell: python
+        shell: pwsh
         env:
           LAZ_VER: ${{ env.LAZ_VER }}
         run: |
-          import os
-          import re
-          import subprocess
-          import sys
-          from urllib.parse import quote
-
-          laz_ver = os.environ["LAZ_VER"]
-          download_dir = ".laz"
-          os.makedirs(download_dir, exist_ok=True)
-
-          url = "https://sourceforge.net/projects/lazarus/files/" + quote(
-              f"Lazarus Windows 64 bits/Lazarus {laz_ver}"
-          )
-          html = subprocess.check_output(
-              ["curl", "-fsSL", url], text=True
-          )
-          assets = sorted(
-              set(re.findall(r"(https://[^\"'\s]+\.exe)/download", html)),
-              key=lambda u: ("cross" in u.lower(), u),
-          )
-          if not assets:
-              print(f"No Windows .exe installers found at {url}", file=sys.stderr)
-              sys.exit(1)
-
-          for asset in assets:
-              fname = os.path.join(download_dir, asset.split("/")[-1])
-              print(f"Downloading {asset}")
-              subprocess.check_call(["curl", "-fsSL", "-L", f"{asset}/download", "-o", fname])
-
-          installers = sorted(
-              (os.path.join(download_dir, f) for f in os.listdir(download_dir) if f.lower().endswith(".exe")),
-              key=lambda f: ("cross" in os.path.basename(f).lower(), f),
-          )
-          # Install base Lazarus first, then cross-compiler add-ons.
-          for installer in installers:
-              print(f"Installing {installer}")
-              subprocess.check_call([installer, "/VERYSILENT", r"/DIR=C:\Lazarus"])
+          python scripts/install-lazarus.py "${{ matrix.arch_flag }}" --version "$env:LAZ_VER" --download-dir .laz
 
       - name: Get packages from GitHub
         shell: bash
@@ -175,35 +141,11 @@ jobs:
             dpkg-dev fakeroot
 
       - name: Install Lazarus amd64
-        shell: python3
+        shell: bash
         env:
           LAZ_VER: ${{ env.LAZ_VER }}
         run: |
-          import os
-          import re
-          import subprocess
-          import sys
-          from urllib.parse import quote
-
-          laz_ver = os.environ["LAZ_VER"]
-          download_dir = ".laz"
-          os.makedirs(download_dir, exist_ok=True)
-
-          url = "https://sourceforge.net/projects/lazarus/files/" + quote(
-              f"Lazarus Linux amd64 DEB/Lazarus {laz_ver}"
-          )
-          html = subprocess.check_output(["wget", "-qO-", url], text=True)
-          assets = sorted(set(re.findall(r"(https://[^\"'\s]+\.deb)/download", html)))
-          if not assets:
-              print(f"No amd64 .deb packages found at {url}", file=sys.stderr)
-              sys.exit(1)
-
-          for asset in assets:
-              fname = os.path.join(download_dir, asset.split("/")[-1])
-              subprocess.check_call(["wget", "-q", "-O", fname, f"{asset}/download"])
-
-          debs = sorted(os.path.join(download_dir, f) for f in os.listdir(download_dir) if f.endswith(".deb"))
-          subprocess.check_call(["sudo", "dpkg", "--force-overwrite", "-i"] + debs)
+          python3 scripts/install-lazarus.py linux-amd64 --version "$LAZ_VER" --download-dir .laz
 
       - name: Get packages from GitHub
         run: |
@@ -265,47 +207,24 @@ jobs:
             -e VER="$VER" \
             i386/debian:bookworm \
             bash -euo pipefail -c '
-              apt-get update
+              apt-get update &&
               apt-get install -y --no-install-recommends \
-                wget ca-certificates python3 libxml2-utils libdbus-glib-1-dev \
-                libgtk-3-dev dpkg-dev fakeroot binutils file
-
-              python3 - <<PY
-          import os, re, subprocess, sys
-          from urllib.parse import quote
-
-          laz_ver = os.environ["LAZ_VER"]
-          download_dir = ".laz-i386"
-          os.makedirs(download_dir, exist_ok=True)
-          url = "https://sourceforge.net/projects/lazarus/files/" + quote(
-              f"Lazarus Linux i386 DEB/Lazarus {laz_ver}"
-          )
-          html = subprocess.check_output(["wget", "-qO-", url], text=True)
-          assets = sorted(set(re.findall(r"(https://[^\"'\s]+\.deb)/download", html)))
-          if not assets:
-              print(f"No i386 .deb packages found at {url}", file=sys.stderr)
-              sys.exit(1)
-          for asset in assets:
-              fname = os.path.join(download_dir, asset.split("/")[-1])
-              subprocess.check_call(["wget", "-q", "-O", fname, f"{asset}/download"])
-          debs = sorted(os.path.join(download_dir, f) for f in os.listdir(download_dir) if f.endswith(".deb"))
-          subprocess.check_call(["dpkg", "--force-overwrite", "-i"] + debs)
-          PY
-
-              lazbuild --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
-              lazbuild --add-package-link dependency/ovocomponents/ovocomponents.lpk
-              lazbuild --os=linux --cpu=i386 --build-mode=Release "src/ovoplayer.lpi"
-
-              mkdir -p dist-i386
+                ca-certificates python3 libxml2-utils libdbus-glib-1-dev \
+                libgtk-3-dev dpkg-dev fakeroot binutils file &&
+              python3 scripts/install-lazarus.py linux-i386 --version "$LAZ_VER" --download-dir .laz-i386 &&
+              lazbuild --add-package-link dependency/metadarkstyle/metadarkstyle.lpk &&
+              lazbuild --add-package-link dependency/ovocomponents/ovocomponents.lpk &&
+              lazbuild --os=linux --cpu=i386 --build-mode=Release "src/ovoplayer.lpi" &&
+              mkdir -p dist-i386 &&
               if [ -f "./create_deb.sh" ]; then
-                chmod +x ./create_deb.sh
+                chmod +x ./create_deb.sh &&
                 ./create_deb.sh
               else
                 echo "create_deb.sh not found in repository root" >&2
                 exit 1
-              fi
-              find . -maxdepth 3 -name "*.deb" ! -path "./.laz-i386/*" ! -path "./dist-i386/*" -exec cp {} dist-i386/ \;
-              chmod -R a+rX dist-i386
+              fi &&
+              find . -maxdepth 3 -name "*.deb" ! -path "./.laz-i386/*" ! -path "./dist-i386/*" -exec cp {} dist-i386/ \; &&
+              chmod -R a+rX dist-i386 &&
               ls -lh dist-i386
             '
 
