@@ -52,12 +52,12 @@ type
 const
   GroupCount = 4;
   ArrayGroup: array  [0..GroupCount - 1] of TSortFields =
-   (
+    (
     (F1: tkAlbumArtist; F2: tkAlbum; F3: tkTrack),
     (F1: tkArtist; F2: tkAlbum; F3: tkTrack),
     (F1: tkYear; F2: tkAlbum; F3: tkTrack),
     (F1: tkGenre; F2: tkAlbum; F3: tkTrack)
-   );
+    );
 
 type
   { TfMainForm }
@@ -502,7 +502,8 @@ type
 
 const
   SortArray: array [tkAlbum..tkTracK] of TSortRow =
-    ((Kind: tkAlbum; FieldName: 'Album'; ImageIndex: 30),
+    (
+    (Kind: tkAlbum; FieldName: 'Album'; ImageIndex: 30),
     (Kind: tkAlbumArtist; FieldName: 'AlbumArtist'; ImageIndex: 29),
     (Kind: tkArtist; FieldName: 'Artist'; ImageIndex: 29),
     (Kind: tkSong; FieldName: 'Title'; ImageIndex: 31),
@@ -1054,6 +1055,35 @@ begin
   if Assigned(MyNetIntf) then
     FreeAndNil(MyNetIntf);
   {$ENDIF}
+
+  {$IFDEF MULTIMEDIA_KEYS}
+  if GuiConfigObj.InterfaceParam.CaptureMMKeys then
+  begin
+    if not Assigned(fMultimediaKeys) then
+      fMultimediaKeys := TMultimediaKeys.Create(GuiConfigObj.InterfaceParam.CaptureMMkeysMode, BackEnd);
+  end
+  else
+  if Assigned(fMultimediaKeys) then
+    FreeAndNil(fMultimediaKeys);
+  {$ENDIF}
+
+  {$IFDEF MPRIS2}
+  if GuiConfigObj.InterfaceParam.EnableSoundMenu then
+  begin
+    if not Assigned(mpris) then
+    begin
+      Mpris := TMpris2.Create;
+      Mpris.Activate(BackEnd);
+    end;
+  end
+  else
+  if Assigned(mpris) then
+  begin
+    mpris.Deactivate;
+    FreeAndNil(mpris);
+  end;
+  {$ENDIF}
+
 end;
 
 procedure TfMainForm.ActShowPreferencesExecute(Sender: TObject);
@@ -1407,7 +1437,9 @@ begin
   begin
     Mpris := TMpris2.Create;
     Mpris.Activate(BackEnd);
-  end;
+  end
+  else
+    Mpris := nil;
   {$ENDIF MPRIS}
 
   {$IFDEF TASKBAR_EXTENSION}
@@ -1425,11 +1457,15 @@ begin
     MyNetIntf.PrivateKey := GuiConfigObj.NetRemoteParam.PrivateKey;
     MyNetIntf.Activate(BackEnd);
 
-  end;
+  end
+  else
+    MyNetIntf := nil;
   {$ENDIF}
   {$IFDEF MULTIMEDIA_KEYS}
   if GuiConfigObj.InterfaceParam.CaptureMMKeys then
-    fMultimediaKeys := TMultimediaKeys.Create(GuiConfigObj.InterfaceParam.CaptureMMkeysMode, BackEnd);
+    fMultimediaKeys := TMultimediaKeys.Create(GuiConfigObj.InterfaceParam.CaptureMMkeysMode, BackEnd)
+  else
+    fMultimediaKeys := nil;
   {$ENDIF}
 
   {$IFDEF SCREEN_LOCK}
@@ -1437,17 +1473,10 @@ begin
   begin
     fscreenlock := TScreenLockHandler.Create(BackEnd);
     fscreenlock.Init;
-  end;
+  end
+  else
+    fscreenlock := nil;
   {$ENDIF}
-
-  try
-    if not FileExists(BackEnd.Config.GetPlaylistsPath + 'playlist.opl') then
-    ;
-
-  except
-    on e: Exception do
-
-  end;
 
   LoadedPlaylist := False;
   BackEnd.AutoSendPosEvents(True);
@@ -1490,7 +1519,10 @@ begin
 
   {$IFDEF MPRIS2}
   if Assigned(Mpris) then
+  begin
     Mpris.Deactivate;
+    mpris.Free;
+  end;
   {$ENDIF MPRIS}
   {$IFDEF TASKBAR_EXTENSION}
   Mytaskbar_ext.UnInit;
@@ -1757,8 +1789,8 @@ begin
 
     if not Assigned(PlaylistContainer) then
     begin
-      TPlaylistContainer.CreateDefaultFileIfMissing(BackEnd.Config.GetPlaylistsPath + 'playlist.opl');
-      PlaylistContainer := TPlaylistContainer.Create(BackEnd.Config.GetPlaylistsPath + 'playlist.opl');
+      TPlaylistContainer.CreateDefaultFileIfMissing(BackEnd.Config.GetPlaylistsPath + 'playlist' + CustomPlaylistExtension);
+      PlaylistContainer := TPlaylistContainer.Create(BackEnd.Config.GetPlaylistsPath + 'playlist' + CustomPlaylistExtension);
 
     end;
     PlaylistContainer.GetPlaylists(AutoPlayList);
