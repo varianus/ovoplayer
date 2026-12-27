@@ -1,3 +1,7 @@
+#ifndef Arch
+  #define Arch "win32"
+#endif
+
 #define SourceDir ".."
 #define MyAppName "OvoPlayer"
 
@@ -12,14 +16,14 @@
 #endif
 
 [Files]
-Source: {#SourceDir}\bin\win32\ovoplayer.exe; DestDir: {app}; Flags: overwritereadonly createallsubdirs recursesubdirs; 
-Source: {#SourceDir}\bin\win32\sqlite3.dll; DestDir: {app};
+Source: {#SourceDir}\bin\{#Arch}\ovoplayer.exe; DestDir: {app}; Flags: overwritereadonly createallsubdirs recursesubdirs; 
+Source: {#SourceDir}\packages\binary\{#Arch}\sqlite3.dll; DestDir: {app};
 Source: {#SourceDir}\language\ovoplayer.po; DestDir: {app}\locale;  
 Source: {#SourceDir}\language\ovoplayer.it.po; DestDir: {app}\locale;
 Source: {#SourceDir}\images\logo.png; DestDir: {app}\Resources;
 Source: {#SourceDir}\images\nocover.png; DestDir: {app}\Resources; 
 Source: {#SourceDir}\LICENSE.txt; DestDir: {app};
-Source: {#SourceDir}\bin\win32\ovoplayerctrl.exe; DestDir: {app}; 
+Source: {#SourceDir}\bin\{#Arch}\ovoplayerctrl.exe; DestDir: {app}; 
 
 [Dirs]
 Name: Resources; 
@@ -30,7 +34,7 @@ Name: {group}\OvoPlayer; Filename: {app}\ovoplayer.exe; WorkingDir: {app}; IconF
 
 [Setup]
 SetupIconFile={#SourceDir}\images\ovoplayer.ico
-AppCopyright=Copyright 2012 Marco Caselli, Felipe Monteiro de Carvalho
+AppCopyright=Copyright 2012 Marco Caselli
 AppName={#MyAppName}
 AppVerName= {#MyAppName}{#MyAppVer}
 DefaultDirName={pf}\{#MyAppName}
@@ -42,4 +46,4 @@ DefaultGroupName={#MyAppName}
 AlwaysShowDirOnReadyPage=true
 AlwaysShowGroupOnReadyPage=true
 LicenseFile={#SourceDir}\LICENSE.txt
-OutputBaseFilename={#MyAppName}-{#MyAppVer}
+OutputBaseFilename={#MyAppName}-{#MyAppVer}-{#Arch}

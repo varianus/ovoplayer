@@ -72,7 +72,7 @@ jobs:
         shell: bash
         run: |
           /c/Lazarus/lazbuild.exe ${{ matrix.laz_opt }} --build-mode=Release "src/ovoplayer.lpi"
-
+          /c/Lazarus/lazbuild.exe ${{ matrix.laz_opt }} --build-mode=Release "tools/ovoplayerctrl/ovoplayerctrl.lpi" 
       - name: Ensure Inno Setup is installed
         shell: pwsh
         run: |
@@ -86,6 +86,7 @@ jobs:
         shell: pwsh
         env:
           LABEL: ${{ matrix.label }}
+          ARCH: ${{ matrix.arch_flag }}
           VER: ${{ env.PREVIEW_VERSION }}
         run: |
           $ErrorActionPreference = "Stop"
@@ -99,8 +100,24 @@ jobs:
             throw "ovoplayer.exe not found after build"
           }
 
-          # Adjust if additional runtime DLLs or folders need to be bundled.
+          $ctrl = Join-Path $exe.DirectoryName "ovoplayerctrl.exe"
+          if (-not (Test-Path $ctrl)) {
+            throw "ovoplayerctrl.exe not found next to ovoplayer.exe"
+          }
+
+          $sqliteArch = switch ($env:ARCH) {
+            "win32" { "32bit" }
+            "win64" { "64bit" }
+            default { throw "Unsupported Windows architecture: $env:ARCH" }
+          }
+          $sqlite = Join-Path "packages\binary\$sqliteArch" "sqlite3.dll"
+          if (-not (Test-Path $sqlite)) {
+            throw "sqlite3.dll not found at $sqlite"
+          }
+
           Copy-Item $exe.FullName -Destination "staging\ovoplayer.exe" -Force
+          Copy-Item $ctrl -Destination "staging\ovoplayerctrl.exe" -Force
+          Copy-Item $sqlite -Destination "staging\sqlite3.dll" -Force
           $zipPath = "dist\ovoplayer-$env:VER-$env:LABEL.zip"
           Compress-Archive -Path "staging\*" -DestinationPath $zipPath -Force
 
@@ -108,6 +125,7 @@ jobs:
           if ($iss) {
             & $env:ISCC `
               "/O$((Resolve-Path 'dist').Path)" `
+              "/DArch=$env:VER" `
               "/Fovoplayer-setup-$env:VER-$env:LABEL" `
               $iss.FullName
           } else {

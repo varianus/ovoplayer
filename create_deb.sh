@@ -6,7 +6,7 @@ fi
 
 ARCH=$(./get_architecture.sh )
 
-bash $BASE/buildlinux.sh
+##bash $BASE/buildlinux.sh
 
 PROG_VER=$(sed -e "s/[^0-9.a-zA-Z]//g" $BASE/src/version.inc)
 BIN_DIR=$BASE/bin/linux
@@ -78,7 +78,7 @@ cd $DEBSRCDIR
 find usr -type f | xargs md5sum >> $DEBSRCDIR/DEBIAN/md5sums
 chmod 0644 $DEBSRCDIR/DEBIAN/md5sums
 
-fakeroot dpkg --build $DEBSRCDIR $PACKAGES_DIR/ovoplayer-$PROG_VER-gtk2-$ARCH.deb
+fakeroot dpkg --build $DEBSRCDIR $PACKAGES_DIR/ovoplayer-$PROG_VER-gtk3-$ARCH.deb
 
 
 
