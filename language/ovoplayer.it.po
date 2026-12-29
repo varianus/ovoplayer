@@ -36,8 +36,9 @@ msgstr "Scansione Collezione"
 
 #: appconsts.rbuildenv
 #, object-pascal-format
-msgid "Build environment: Lazarus %0:s  FPC %1:s"
-msgstr "Ambiente di sviluppo: Lazarus %0:s  FPC %1:s"
+#| msgid "Build environment: Lazarus %0:s  FPC %1:s"
+msgid "Build environment: Lazarus %0:s  FPC %1:s  Widgets: %s"
+msgstr "Ambiente di sviluppo: Lazarus %0:s  FPC %1:s  Widgets: %s"
 
 #: appconsts.rcurrentengine
 #, object-pascal-format
@@ -586,6 +587,10 @@ msgstr "Ricerca all'avvio del programma"
 msgid "Show tray icon"
 msgstr "Mostra Icona sulla barra"
 
+#: tfconfig.cbusessl.caption
+msgid "Use SSL encryption"
+msgstr "Usa crittografia SSL"
+
 #: tfconfig.groupbox1.caption
 msgid "Categories"
 msgstr "Categorie"
@@ -609,6 +614,14 @@ msgstr "Trasparenza"
 #: tfconfig.label5.caption
 msgid "Port"
 msgstr "Porta"
+
+#: tfconfig.label6.caption
+msgid "Certificate"
+msgstr "Certificato"
+
+#: tfconfig.label7.caption
+msgid "Private key"
+msgstr "Chiave privata"
 
 #: tfconfig.lbrestart.caption
 msgid "A restart is required for this change to take effect."
@@ -731,7 +744,6 @@ msgid "Enable equalizer"
 msgstr "Attiva Equalizzatore"
 
 #: tfequalizer.stpreset.caption
-#, fuzzy
 msgctxt "tfequalizer.stpreset.caption"
 msgid "Preset"
 msgstr "Preimpostazione"
@@ -1000,25 +1012,21 @@ msgid "#"
 msgstr "#"
 
 #: tfmainform.sgplaylist.columns[10].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[10].title.caption"
 msgid "Rating"
 msgstr "Valutazione"
 
 #: tfmainform.sgplaylist.columns[1].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[1].title.caption"
 msgid "Title"
 msgstr "Titolo"
 
 #: tfmainform.sgplaylist.columns[2].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[2].title.caption"
 msgid "Album"
 msgstr "Album"
 
 #: tfmainform.sgplaylist.columns[3].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[3].title.caption"
 msgid "Artist"
 msgstr "Artista"
@@ -1028,25 +1036,21 @@ msgid "Time"
 msgstr "Tempo"
 
 #: tfmainform.sgplaylist.columns[5].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[5].title.caption"
 msgid "Track"
 msgstr "Traccia"
 
 #: tfmainform.sgplaylist.columns[6].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[6].title.caption"
 msgid "Genre"
 msgstr "Genere"
 
 #: tfmainform.sgplaylist.columns[7].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[7].title.caption"
 msgid "Year"
 msgstr "Anno"
 
 #: tfmainform.sgplaylist.columns[8].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgplaylist.columns[8].title.caption"
 msgid "Album Artist"
 msgstr "Artista Album"
@@ -1056,13 +1060,11 @@ msgid "FileName"
 msgstr "NomeFile"
 
 #: tfmainform.sgstats.columns[0].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgstats.columns[0].title.caption"
 msgid "Title"
 msgstr "Titolo"
 
 #: tfmainform.sgstats.columns[1].title.caption
-#, fuzzy
 msgctxt "tfmainform.sgstats.columns[1].title.caption"
 msgid "Title"
 msgstr "Titolo"
@@ -1096,13 +1098,11 @@ msgid "     "
 msgstr ""
 
 #: tfmainform.title.caption
-#, fuzzy
 msgctxt "tfmainform.title.caption"
 msgid "Title"
 msgstr "Titolo"
 
 #: tfmainform.tscollection.caption
-#, fuzzy
 msgctxt "tfmainform.tscollection.caption"
 msgid "Collection"
 msgstr "Collezione"
@@ -1128,25 +1128,21 @@ msgid "Value"
 msgstr "Valore"
 
 #: tfrfield.testdate.text
-#, fuzzy
 msgctxt "tfrfield.testdate.text"
 msgid "equal to"
 msgstr "uguale a"
 
 #: tfrfield.testnumber.text
-#, fuzzy
 msgctxt "tfrfield.testnumber.text"
 msgid "equal to"
 msgstr "uguale a"
 
 #: tfrfield.testrating.text
-#, fuzzy
 msgctxt "tfrfield.testrating.text"
 msgid "equal to"
 msgstr "uguale a"
 
 #: tfrfield.testtext.text
-#, fuzzy
 msgctxt "tfrfield.testtext.text"
 msgid "is"
 msgstr "è"
@@ -1160,13 +1156,11 @@ msgid "File name"
 msgstr "Nome file"
 
 #: tfsonginfo.bnext.caption
-#, fuzzy
 msgctxt "tfsonginfo.bnext.caption"
 msgid "Next"
 msgstr "Prossimo"
 
 #: tfsonginfo.bprevious.caption
-#, fuzzy
 msgctxt "tfsonginfo.bprevious.caption"
 msgid "Previous"
 msgstr "Precedente"
@@ -1188,19 +1182,16 @@ msgid "Library"
 msgstr "Libreria"
 
 #: tfsonginfo.laalbum.caption
-#, fuzzy
 msgctxt "tfsonginfo.laalbum.caption"
 msgid "Album"
 msgstr "Album"
 
 #: tfsonginfo.laalbumartist.caption
-#, fuzzy
 msgctxt "tfsonginfo.laalbumartist.caption"
 msgid "Album Artist"
 msgstr "Artista Album"
 
 #: tfsonginfo.laartist.caption
-#, fuzzy
 msgctxt "tfsonginfo.laartist.caption"
 msgid "Artist"
 msgstr "Artista"
@@ -1218,7 +1209,6 @@ msgid "Channels"
 msgstr "Canali"
 
 #: tfsonginfo.label14.caption
-#, fuzzy
 msgctxt "tfsonginfo.label14.caption"
 msgid "File Name"
 msgstr "Nome File"
@@ -1240,7 +1230,6 @@ msgid "Last Played"
 msgstr "Ultima riproduzione"
 
 #: tfsonginfo.label9.caption
-#, fuzzy
 msgctxt "tfsonginfo.label9.caption"
 msgid "Duration"
 msgstr "Durata"
@@ -1250,25 +1239,21 @@ msgid "Comment"
 msgstr "Commento"
 
 #: tfsonginfo.lagenre.caption
-#, fuzzy
 msgctxt "tfsonginfo.lagenre.caption"
 msgid "Genre"
 msgstr "Genere"
 
 #: tfsonginfo.latitle.caption
-#, fuzzy
 msgctxt "tfsonginfo.latitle.caption"
 msgid "Title"
 msgstr "Titolo"
 
 #: tfsonginfo.latrack.caption
-#, fuzzy
 msgctxt "tfsonginfo.latrack.caption"
 msgid "Track"
 msgstr "Traccia"
 
 #: tfsonginfo.layear.caption
-#, fuzzy
 msgctxt "tfsonginfo.layear.caption"
 msgid "Year"
 msgstr "Anno"

@@ -8,7 +8,7 @@ object fConfig: TfConfig
   ClientHeight = 498
   ClientWidth = 702
   Font.Height = -12
-  LCLVersion = '4.99.0.0'
+  LCLVersion = '5.99.0.0'
   OnClose = FormClose
   OnCreate = FormCreate
   OnShow = FormShow
@@ -306,7 +306,7 @@ object fConfig: TfConfig
         )
         ColWidths = (
           101
-          407
+          428
         )
       end
       object EngineInfoView: TValueListEditor
@@ -334,7 +334,7 @@ object fConfig: TfConfig
         )
         ColWidths = (
           101
-          187
+          208
         )
       end
     end
@@ -348,7 +348,7 @@ object fConfig: TfConfig
         Height = 129
         Top = 34
         Width = 388
-        ItemHeight = 0
+        ItemHeight = 15
         ScrollWidth = 386
         TabOrder = 0
       end
@@ -448,6 +448,7 @@ object fConfig: TfConfig
           Height = 22
           Top = 8
           Width = 178
+          ColorRectWidth = 14
           DefaultColorColor = 11955992
           NoneColorColor = clGray
           Selected = 11955992
@@ -479,6 +480,7 @@ object fConfig: TfConfig
           Height = 22
           Top = 43
           Width = 178
+          ColorRectWidth = 14
           DefaultColorColor = 11955992
           NoneColorColor = clGray
           Style = [cbStandardColors, cbExtendedColors, cbSystemColors, cbCustomColor, cbCustomColors]

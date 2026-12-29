@@ -30,6 +30,7 @@ type
   { TFileInfo }
 
   TFileInfo = record
+    ID:  Integer;
     Size: int64;
     ModifyDate: TDateTime;
     class operator =(const lhs, rhs: TFileInfo): boolean;
@@ -37,6 +38,7 @@ type
 
   TFileInfoObject = class
   public
+    ID: integer;
     info: TFileInfo;
   end;
 

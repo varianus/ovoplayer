@@ -61,20 +61,57 @@ implementation
 uses CommonFunctions, Lazutf8;
 
 function TWMATags.GetCommonTags: TCommonTags;
+var
+  i: integer;
+  Frame: TFrameElement;
+  FID: string;
 begin
-  Result:=inherited GetCommonTags;
+  Result := inherited GetCommonTags;
 
-  Result.Album := GetFrameValue('WM/ALBUMTITLE');
-  Result.AlbumArtist := GetFrameValue('WM/ALBUMARTIST');
-  Result.Artist := GetFrameValue('AUTHOR');
-  Result.Comment := GetFrameValue('WM/DESCRIPTION');
-  Result.Genre := GetFrameValue('WM/GENRE');
-  Result.Title := GetFrameValue('TITLE');
-  Result.Track := ExtractTrack(GetFrameValue('WM/TRACKNUMBER'));
-  Result.TrackString := GetFrameValue('WM/TRACKNUMBER');
-  Result.Year := GetFrameValue('WM/YEAR');
+  for i := 0 to Count - 1 do
+  begin
+    Frame := Frames[i];
+    FID := Frame.ID;
+    if SameText(FID, 'WM/ALBUMTITLE') then
+    begin
+      if Result.Album = '' then Result.Album := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/ALBUMARTIST') then
+    begin
+      if Result.AlbumArtist = '' then Result.AlbumArtist := Frame.AsString;
+    end
+    else if SameText(FID, 'AUTHOR') then
+    begin
+      if Result.Artist = '' then Result.Artist := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/DESCRIPTION') then
+    begin
+      if Result.Comment = '' then Result.Comment := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/GENRE') then
+    begin
+      if Result.Genre = '' then Result.Genre := Frame.AsString;
+    end
+    else if SameText(FID, 'TITLE') then
+    begin
+      if Result.Title = '' then Result.Title := Frame.AsString;
+    end
+    else if SameText(FID, 'WM/TRACKNUMBER') then
+    begin
+      if Result.TrackString = '' then
+      begin
+        Result.TrackString := Frame.AsString;
+        Result.Track := ExtractTrack(Result.TrackString);
+      end;
+    end
+    else if SameText(FID, 'WM/YEAR') then
+    begin
+      if Result.Year = '' then Result.Year := Frame.AsString;
+    end;
+  end;
+
   if Result.AlbumArtist = '' then
-     Result.AlbumArtist := Result.Artist;
+    Result.AlbumArtist := Result.Artist;
 end;
 
 procedure TWMATags.SetCommonTags(CommonTags: TCommonTags);
@@ -138,13 +175,25 @@ end;
 { TWMAFrame }
 
 function TWMAFrame.GetAsString: string;
+var
+  CharCount, Len: integer;
 begin
   case DataType of
-    0: Result := Utf16toUtf8(@fValue[0], (Length(fValue) div sizeof(WideChar)) -1);
+    0:
+    begin
+      CharCount := Length(fValue) div SizeOf(WideChar);
+      Len := 0;
+      while (Len < CharCount) and (PWord(@fValue[Len * SizeOf(WideChar)])^ <> 0) do
+        Inc(Len);
+      if Len > 0 then
+        Result := Utf16toUtf8(@fValue[0], Len)
+      else
+        Result := '';
+    end;
     1: Result := '<bytes>';
     2..5: Result := IntToStr(fValueInt);
   else
-    Result :='';
+    Result := '';
   end;
 
 end;
@@ -152,19 +201,24 @@ end;
 procedure TWMAFrame.SetAsString(const AValue: string);
 var
   w: unicodestring;
-  l: integer;
+  ByteLen, IntVal: integer;
 begin
   case DataType of
     0: begin
-        w:= UTF8ToUTF16(AValue);
-        l:= Length(w);
-        SetLength(fValue, l+2);
-        StrPCopy(@(fValue[0]),w);
-        fValue[l-2]:=#$00;
-        fValue[l-1]:=#$00;
+        w := UTF8ToUTF16(AValue);
+        ByteLen := Length(w) * SizeOf(WideChar);
+        SetLength(fValue, ByteLen + 2);
+        if ByteLen > 0 then
+          Move(w[1], fValue[0], ByteLen);
+        fValue[ByteLen] := #$00;
+        fValue[ByteLen + 1] := #$00;
       end;
     1: raise Exception.Create('Unsupported');
-    2..5: fValueInt := StrToInt(AValue);
+    2..5: begin
+            if not TryStrToInt(AValue, IntVal) then
+              IntVal := ExtractTrack(AValue);
+            fValueInt := IntVal;
+          end;
   else
     setlength(fValue,0);
   end;
@@ -173,15 +227,16 @@ end;
 
 procedure TWMAFrame.SetAsWideString(AValue: Widestring);
 var
-  l: Integer;
+  ByteLen: Integer;
 begin
  case DataType of
    0: Begin
-      l:=Length(AValue);
-      SetLength(fValue, l+2);
-      Move(AValue[1],fValue[0], l);
-      fValue[l-2]:=#$00;
-      fValue[l-1]:=#$00;
+      ByteLen := Length(AValue) * SizeOf(WideChar);
+      SetLength(fValue, ByteLen + 2);
+      if ByteLen > 0 then
+        Move(AValue[1], fValue[0], ByteLen);
+      fValue[ByteLen] := #$00;
+      fValue[ByteLen + 1] := #$00;
    end;
    1: raise Exception.Create('Unsupported');
    2..5: fValueInt := StrToInt(Utf16toUtf8(AValue));
@@ -191,14 +246,31 @@ end;
 function TWMAFrame.ReadFromStream(AStream: TStream;ExtInfo:pointer=nil): boolean;
 var
   DataLength: word;
+  CharCount, Len: integer;
   tmpValue: array of ansichar;
 begin
+  Result := False;
+  if AStream.Position + 4 > AStream.Size then
+    Exit;
   DataLength := AStream.ReadWord;
+  if AStream.Position + DataLength + 4 > AStream.Size then
+    Exit;
   SetLength(tmpValue, DataLength);
-  AStream.Read(tmpValue[0], DataLength);
+  if DataLength > 0 then
+    AStream.ReadBuffer(tmpValue[0], DataLength);
   DataType := AStream.ReadWord;
-  ID := UTF16ToUTF8(@tmpValue[0], (DataLength div Sizeof(WideChar) -1));   //    get rid of string terminator
+  CharCount := DataLength div SizeOf(WideChar);
+  Len := 0;
+  while (Len < CharCount) and (PWord(@tmpValue[Len * SizeOf(WideChar)])^ <> 0) do
+    Inc(Len);
+  if Len > 0 then
+    ID := UTF16ToUTF8(@tmpValue[0], Len)
+  else
+    ID := '';
+
   DataLength := AStream.ReadWord;
+  if AStream.Position + DataLength > AStream.Size then
+    Exit;
 
   case DataType of
     2: fValueInt := AStream.ReadDWord;
@@ -208,7 +280,8 @@ begin
     else
     begin
       SetLength(fValue, DataLength);
-      AStream.Read(fValue[0], DataLength);
+      if DataLength > 0 then
+        AStream.ReadBuffer(fValue[0], DataLength);
     end;
 
   end;
@@ -256,7 +329,7 @@ begin
       AStream.WriteWord(DataLength);
       if DataLength <> 0 then
         AStream.Write(fValue[0], DataLength);
-      Result := Result + DataLength;
+      Result := Result + SizeOf(Word) + DataLength;
     end;
  end;
 

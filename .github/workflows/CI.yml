@@ -6,7 +6,7 @@ jobs:
   test:
     name: ${{ matrix.config.name }}
     runs-on: ${{ matrix.config.os }}
-    env: 
+    env:
       OS: ${{ matrix.config.os }}
       LAZ_VER: ${{ matrix.config.LAZ_VER }}
       LAZ_OPT: ${{ matrix.config.LAZ_OPT }}
@@ -17,97 +17,153 @@ jobs:
         config:
           - os: windows-latest
             name: Windows 32
-            LAZ_VER: 4.0RC3
+            LAZ_VER: 5.0RC2
             LAZ_OPT: "--os=win32 --cpu=i386"
             ARTIFACT: "ovoplayer.exe"
             lazbuild: "c:/lazarus/lazbuild.exe"
 
           - os: windows-latest
             name: Windows 64
-            LAZ_VER: 4.0RC3
+            LAZ_VER: 5.0RC2
             LAZ_OPT: "--os=win64 --cpu=x86_64"
             ARTIFACT: "ovoplayer.exe"
-            lazbuild: "c:/lazarus/lazbuild.exe" 
+            lazbuild: "c:/lazarus/lazbuild.exe"
 
           - os: ubuntu-latest
             name: Linux 64
-            LAZ_VER: 4.0RC3
+            LAZ_VER: 5.0RC2
             LAZ_OPT: "--os=linux --cpu=x86_64"
             ARTIFACT: "ovoplayer"
             lazbuild: "lazbuild"
 
     steps:
-    - uses: actions/checkout@v1
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
 
-    - name: Install Modules
-      run: |
-        git submodule init
-        git submodule update
-    - name: Install Dependencies
-      if: env.OS == 'ubuntu-latest'
-      run: sudo apt-get update && sudo apt-get install libxml2-utils libdbus-glib-1-dev binutils-mingw-w64-x86-64 && sudo ln -s /usr/bin/x86_64-w64-mingw32-windres /usr/bin/windres
+      - name: Install Dependencies
+        if: env.OS == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-utils libgtk-3-dev binutils-mingw-w64-x86-64
+          sudo ln -sf /usr/bin/x86_64-w64-mingw32-windres /usr/bin/windres
 
-    - name: Install Lazarus
-      shell: python
-      run: |
-        import sys
-        import os
-        import subprocess
-        import re
-        
-        try:
-            from urllib import quote
-        except ImportError:
-            from urllib.parse import quote
-        OS_NAME = os.environ.get('RUNNER_OS')
-        OS_PMAN = {'Linux': 'sudo apt-get', 'Windows': 'choco', 'macOS': 'brew'}[OS_NAME]
-        LAZ_DOWNLOAD_DIR = '.laz'
-        LAZ_BIN_ROOT = 'https://sourceforge.net/projects/lazarus/files/'
-        LAZ_BIN_TARGET = {
-            'Linux':   'Lazarus Linux amd64 DEB/Lazarus %(version)s',
-            'Windows': 'Lazarus Windows 64 bits/Lazarus %(version)s',
-            'macOS':   'Lazarus macOS x86-64/'
-        }[OS_NAME];
-        def install_lazarus_version(ver):
-            url = LAZ_BIN_TARGET % {'version': ver}
-            url = LAZ_BIN_ROOT + quote(url)
-            # Collect all download links on target version
-            assets = re.findall("https://(.*?)/download", subprocess.check_output('wget -O- %s' % (url), shell=True).decode('utf-8'))
-            for asset in list(set(assets)):
-                os.system('wget --progress=dot:mega -P "%s" %s' % (LAZ_DOWNLOAD_DIR, asset))
-            if OS_NAME == 'Windows':
-                 # Add Lazarus directory to PATH
-                 os.environ['PATH'] += os.pathsep + 'C:/lazarus/;'
-                 # Install all .exe files
-                 process_file = lambda f: (not f.endswith('.exe')) or os.system('%s /VERYSILENT /DIR="C:\Lazarus"' % (f)) == 0
-            elif OS_NAME == 'Linux':
-                # Install dependencies
-                if os.system('%s install libgtk3.0-dev' % (OS_PMAN)) != 0:
-                    return False
-                # Install all .deb files
-                process_file = lambda f: (not f.endswith('.deb')) or os.system('sudo dpkg --force-overwrite -i %s' % (f)) == 0
-            elif OS_NAME == 'macOS':
-                # Install all .pkg files
-                process_file = lambda f: (not f.endswith('.pkg')) or os.system('sudo installer -pkg %s -target /' % (f)) == 0
-            else:
-                return False
-            # Process all downloaded files
-            if not all(map(lambda f: os.system('echo Installing %s' % (f)) == 0 and process_file(os.path.join(LAZ_DOWNLOAD_DIR, f)), sorted(os.listdir(LAZ_DOWNLOAD_DIR)))):
-                return False
-            return True
-        def main():
-            if os.system('%s install wget' % (OS_PMAN)) != 0:
-                return False
-            return install_lazarus_version(os.environ.get('LAZ_VER'))
-        sys.exit(int(not main()))
-    - name: Get packages from GitHub
-      run: |
-         git clone https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
-    - name: Register packages in lazbuild
-      run: |
-         ${{ matrix.config.lazbuild }}  --add-package-link dependency/metadarkstyle/metadarkstyle.lpk        
-    - name: Build OvoPlayer
-      run: |
-         ${{ matrix.config.lazbuild }}  ${{ env.LAZ_OPT }} --build-mode=Release "src/components/mcaselli.lpk"
-         ${{ matrix.config.lazbuild }}  ${{ env.LAZ_OPT }} --build-mode=Release "src/ovoplayer.lpi"
-     
+      - name: Install Lazarus
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import sys
+          import time
+          import xml.etree.ElementTree as ET
+          from urllib.parse import quote, unquote, urlparse
+
+          OS_NAME = os.environ.get("RUNNER_OS")
+          LAZ_VER = os.environ["LAZ_VER"]
+          LAZ_OPT = os.environ.get("LAZ_OPT", "")
+          LAZ_DOWNLOAD_DIR = ".laz"
+
+          TARGETS = {
+              "Linux": (f"Lazarus Linux amd64 DEB/Lazarus {LAZ_VER}", ".deb"),
+              "Windows": (f"Lazarus Windows 64 bits/Lazarus {LAZ_VER}", ".exe"),
+          }
+
+          if OS_NAME not in TARGETS:
+              print(f"Unsupported runner OS: {OS_NAME}", file=sys.stderr)
+              sys.exit(1)
+
+          folder, ext = TARGETS[OS_NAME]
+          is_win32 = OS_NAME == "Windows" and "i386" in LAZ_OPT
+
+          rss_url = (
+              "https://sourceforge.net/projects/lazarus/rss?path="
+              + quote(f"/{folder}", safe="/")
+              + "&limit=100"
+          )
+          expected_dir = f"/projects/lazarus/files/{folder.strip('/')}/"
+
+          def download_with_retry(url, dest, attempts=4):
+              for attempt in range(1, attempts + 1):
+                  if os.path.exists(dest):
+                      os.remove(dest)
+                  rc = subprocess.call(["curl", "-fsSL", url, "-o", dest])
+                  if rc == 0:
+                      return
+                  print(
+                      f"Download failed for {dest} (exit {rc}), attempt {attempt}/{attempts}",
+                      file=sys.stderr,
+                  )
+                  if attempt == attempts:
+                      sys.exit(rc)
+                  time.sleep(5)
+
+          print(f"Fetching RSS feed: {rss_url}")
+          xml_data = subprocess.check_output(["curl", "-fsSL", rss_url])
+          root = ET.fromstring(xml_data)
+
+          files = {}
+          for link_el in root.findall(".//item/link"):
+              raw_link = (link_el.text or "").strip()
+              if not raw_link:
+                  continue
+
+              base_url = raw_link[:-9] if raw_link.endswith("/download") else raw_link
+              parsed_path = unquote(urlparse(base_url).path)
+              if not parsed_path.startswith(expected_dir):
+                  continue
+
+              filename = parsed_path[len(expected_dir):]
+              if not filename or "/" in filename or not filename.lower().endswith(ext):
+                  continue
+
+              name_lower = filename.lower()
+              if "debug" in name_lower:
+                  continue
+
+              if OS_NAME == "Windows":
+                  if "cross" in name_lower:
+                      if not (is_win32 and "i386-win32" in name_lower):
+                          continue
+                  elif not name_lower.startswith("lazarus-"):
+                      continue
+
+              download_url = raw_link if raw_link.endswith("/download") else f"{base_url}/download"
+              files[filename] = download_url
+
+          if not files:
+              print(f"No matching {ext} files found in {rss_url}", file=sys.stderr)
+              sys.exit(1)
+
+          os.makedirs(LAZ_DOWNLOAD_DIR, exist_ok=True)
+          ordered = sorted(files.keys(), key=lambda f: ("cross" in f.lower(), f.lower()))
+
+          for filename in ordered:
+              dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+              print(f"Downloading {filename}")
+              download_with_retry(files[filename], dest)
+
+          if OS_NAME == "Windows":
+              os.environ["PATH"] += os.pathsep + r"C:\Lazarus"
+              for filename in ordered:
+                  dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+                  print(f"Installing {filename}")
+                  subprocess.check_call([dest, "/VERYSILENT", r"/DIR=C:\Lazarus"])
+          elif OS_NAME == "Linux":
+              deb_paths = [os.path.join(LAZ_DOWNLOAD_DIR, filename) for filename in ordered]
+              print(f"Installing {len(deb_paths)} .deb package(s)")
+              subprocess.check_call(["sudo", "dpkg", "--force-overwrite", "-i"] + deb_paths)
+
+      - name: Get packages from GitHub
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Register packages in lazbuild
+        run: |
+          ${{ matrix.config.lazbuild }} --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
+          ${{ matrix.config.lazbuild }} --add-package-link dependency/ovocomponents/ovocomponents.lpk
+
+      - name: Build OvoPlayer
+        run: |
+          ${{ matrix.config.lazbuild }} ${{ env.LAZ_OPT }} --build-mode=Release "src/ovoplayer.lpi"
+          

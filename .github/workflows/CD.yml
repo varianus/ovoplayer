@@ -1,0 +1,566 @@
+name: Preview Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      laz_ver:
+        description: "Lazarus version on SourceForge"
+        required: false
+        default: "5.0RC2"
+        type: string
+      version:
+        description: "Preview tag/version label (blank = preview-<run_number>)"
+        required: false
+        default: ""
+        type: string
+      publish_prerelease:
+        description: "Publish artifacts as a GitHub pre-release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  LAZ_VER: ${{ inputs.laz_ver }}
+  PREVIEW_VERSION: ${{ inputs.version != '' && inputs.version || format('preview-{0}', github.run_number) }}
+
+jobs:
+  build-windows:
+    name: Windows ${{ matrix.label }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: win32
+            laz_opt: "--os=win32 --cpu=i386"
+            arch_flag: "win32"
+          - label: win64
+            laz_opt: "--os=win64 --cpu=x86_64"
+            arch_flag: "win64"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Lazarus
+        shell: python
+        env:
+          LAZ_VER: ${{ env.LAZ_VER }}
+          LAZ_OPT: ${{ matrix.laz_opt }}
+        run: |
+          import os
+          import subprocess
+          import sys
+          import time
+          import xml.etree.ElementTree as ET
+          from urllib.parse import quote, unquote, urlparse
+
+          OS_NAME = os.environ.get("RUNNER_OS")
+          LAZ_VER = os.environ["LAZ_VER"]
+          LAZ_OPT = os.environ.get("LAZ_OPT", "")
+          LAZ_DOWNLOAD_DIR = ".laz"
+
+          TARGETS = {
+              "Linux": (f"Lazarus Linux amd64 DEB/Lazarus {LAZ_VER}", ".deb"),
+              "Windows": (f"Lazarus Windows 64 bits/Lazarus {LAZ_VER}", ".exe"),
+          }
+
+          if OS_NAME not in TARGETS:
+              print(f"Unsupported runner OS: {OS_NAME}", file=sys.stderr)
+              sys.exit(1)
+
+          folder, ext = TARGETS[OS_NAME]
+          is_win32 = OS_NAME == "Windows" and "i386" in LAZ_OPT
+
+          rss_url = (
+              "https://sourceforge.net/projects/lazarus/rss?path="
+              + quote(f"/{folder}", safe="/")
+              + "&limit=100"
+          )
+          expected_dir = f"/projects/lazarus/files/{folder.strip('/')}/"
+
+          def download_with_retry(url, dest, attempts=4):
+              for attempt in range(1, attempts + 1):
+                  if os.path.exists(dest):
+                      os.remove(dest)
+                  rc = subprocess.call(["curl", "-fsSL", url, "-o", dest])
+                  if rc == 0:
+                      return
+                  print(
+                      f"Download failed for {dest} (exit {rc}), attempt {attempt}/{attempts}",
+                      file=sys.stderr,
+                  )
+                  if attempt == attempts:
+                      sys.exit(rc)
+                  time.sleep(5)
+
+          print(f"Fetching RSS feed: {rss_url}")
+          xml_data = subprocess.check_output(["curl", "-fsSL", rss_url])
+          root = ET.fromstring(xml_data)
+
+          files = {}
+          for link_el in root.findall(".//item/link"):
+              raw_link = (link_el.text or "").strip()
+              if not raw_link:
+                  continue
+
+              base_url = raw_link[:-9] if raw_link.endswith("/download") else raw_link
+              parsed_path = unquote(urlparse(base_url).path)
+              if not parsed_path.startswith(expected_dir):
+                  continue
+
+              filename = parsed_path[len(expected_dir):]
+              if not filename or "/" in filename or not filename.lower().endswith(ext):
+                  continue
+
+              name_lower = filename.lower()
+              if "debug" in name_lower:
+                  continue
+
+              if OS_NAME == "Windows":
+                  if "cross" in name_lower:
+                      if not (is_win32 and "i386-win32" in name_lower):
+                          continue
+                  elif not name_lower.startswith("lazarus-"):
+                      continue
+
+              download_url = raw_link if raw_link.endswith("/download") else f"{base_url}/download"
+              files[filename] = download_url
+
+          if not files:
+              print(f"No matching {ext} files found in {rss_url}", file=sys.stderr)
+              sys.exit(1)
+
+          os.makedirs(LAZ_DOWNLOAD_DIR, exist_ok=True)
+          ordered = sorted(files.keys(), key=lambda f: ("cross" in f.lower(), f.lower()))
+
+          for filename in ordered:
+              dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+              print(f"Downloading {filename}")
+              download_with_retry(files[filename], dest)
+
+          if OS_NAME == "Windows":
+              os.environ["PATH"] += os.pathsep + r"C:\Lazarus"
+              for filename in ordered:
+                  dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+                  print(f"Installing {filename}")
+                  subprocess.check_call([dest, "/VERYSILENT", r"/DIR=C:\Lazarus"])
+          elif OS_NAME == "Linux":
+              deb_paths = [os.path.join(LAZ_DOWNLOAD_DIR, filename) for filename in ordered]
+              print(f"Installing {len(deb_paths)} .deb package(s)")
+              subprocess.check_call(["sudo", "dpkg", "--force-overwrite", "-i"] + deb_paths)
+
+      - name: Get packages from GitHub
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Register packages in lazbuild
+        shell: bash
+        run: |
+          /c/Lazarus/lazbuild.exe --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
+          /c/Lazarus/lazbuild.exe --add-package-link dependency/ovocomponents/ovocomponents.lpk
+
+      - name: Build OvoPlayer
+        shell: bash
+        run: |
+          /c/Lazarus/lazbuild.exe ${{ matrix.laz_opt }} --build-mode=Release "src/ovoplayer.lpi"
+          /c/Lazarus/lazbuild.exe ${{ matrix.laz_opt }} --build-mode=Release "tools/ovoplayerctrl/ovoplayerctrl.lpi" 
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Package portable ZIP and Inno Setup installer
+        shell: pwsh
+        env:
+          LABEL: ${{ matrix.label }}
+          ARCH: ${{ matrix.arch_flag }}
+          VER: ${{ env.PREVIEW_VERSION }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+
+          $exe = Get-ChildItem -Recurse -Filter "ovoplayer.exe" |
+            Where-Object { $_.FullName -notmatch "\\dist\\|\\staging\\" } |
+            Select-Object -First 1
+          if (-not $exe) {
+            throw "ovoplayer.exe not found after build"
+          }
+
+          $ctrl = Join-Path $exe.DirectoryName "ovoplayerctrl.exe"
+          if (-not (Test-Path $ctrl)) {
+            throw "ovoplayerctrl.exe not found next to ovoplayer.exe"
+          }
+
+          $sqliteArch = switch ($env:ARCH) {
+            "win32" { "32bit" }
+            "win64" { "64bit" }
+            default { throw "Unsupported Windows architecture: $env:ARCH" }
+          }
+          $sqliteCandidates = @(
+            (Join-Path "packages\binary\$env:ARCH" "sqlite3.dll"),
+            (Join-Path "packages\binary\$sqliteArch" "sqlite3.dll")
+          )
+          $sqlite = $sqliteCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $sqlite) {
+            throw "sqlite3.dll not found in: $($sqliteCandidates -join ', ')"
+          }
+
+          Copy-Item $exe.FullName -Destination "staging\ovoplayer.exe" -Force
+          Copy-Item $ctrl -Destination "staging\ovoplayerctrl.exe" -Force
+          Copy-Item $sqlite -Destination "staging\sqlite3.dll" -Force
+          $zipPath = "dist\ovoplayer-$env:VER-$env:LABEL.zip"
+          Compress-Archive -Path "staging\*" -DestinationPath $zipPath -Force
+
+          $iss = Get-ChildItem -Recurse -Filter "*.iss" | Select-Object -First 1
+          if ($iss) {
+            & $env:ISCC `
+              "/O$((Resolve-Path 'dist').Path)" `
+              "/DArch=$env:ARCH" `
+              "/Fovoplayer-setup-$env:VER-$env:LABEL" `
+              $iss.FullName
+          } else {
+            throw "No Inno Setup (.iss) script found in repository"
+          }
+
+          Get-ChildItem dist
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovoplayer-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux-64:
+    name: Linux amd64 DEB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl wget ca-certificates libxml2-utils libdbus-glib-1-dev libgtk-3-dev \
+            dpkg-dev fakeroot
+
+      - name: Install Lazarus amd64
+        shell: python
+        env:
+          LAZ_VER: ${{ env.LAZ_VER }}
+          LAZ_OPT: "--os=linux --cpu=x86_64"
+        run: |
+          import os
+          import subprocess
+          import sys
+          import time
+          import xml.etree.ElementTree as ET
+          from urllib.parse import quote, unquote, urlparse
+
+          OS_NAME = os.environ.get("RUNNER_OS")
+          LAZ_VER = os.environ["LAZ_VER"]
+          LAZ_OPT = os.environ.get("LAZ_OPT", "")
+          LAZ_DOWNLOAD_DIR = ".laz"
+
+          TARGETS = {
+              "Linux": (f"Lazarus Linux amd64 DEB/Lazarus {LAZ_VER}", ".deb"),
+              "Windows": (f"Lazarus Windows 64 bits/Lazarus {LAZ_VER}", ".exe"),
+          }
+
+          if OS_NAME not in TARGETS:
+              print(f"Unsupported runner OS: {OS_NAME}", file=sys.stderr)
+              sys.exit(1)
+
+          folder, ext = TARGETS[OS_NAME]
+          is_win32 = OS_NAME == "Windows" and "i386" in LAZ_OPT
+
+          rss_url = (
+              "https://sourceforge.net/projects/lazarus/rss?path="
+              + quote(f"/{folder}", safe="/")
+              + "&limit=100"
+          )
+          expected_dir = f"/projects/lazarus/files/{folder.strip('/')}/"
+
+          def download_with_retry(url, dest, attempts=4):
+              for attempt in range(1, attempts + 1):
+                  if os.path.exists(dest):
+                      os.remove(dest)
+                  rc = subprocess.call(["curl", "-fsSL", url, "-o", dest])
+                  if rc == 0:
+                      return
+                  print(
+                      f"Download failed for {dest} (exit {rc}), attempt {attempt}/{attempts}",
+                      file=sys.stderr,
+                  )
+                  if attempt == attempts:
+                      sys.exit(rc)
+                  time.sleep(5)
+
+          print(f"Fetching RSS feed: {rss_url}")
+          xml_data = subprocess.check_output(["curl", "-fsSL", rss_url])
+          root = ET.fromstring(xml_data)
+
+          files = {}
+          for link_el in root.findall(".//item/link"):
+              raw_link = (link_el.text or "").strip()
+              if not raw_link:
+                  continue
+
+              base_url = raw_link[:-9] if raw_link.endswith("/download") else raw_link
+              parsed_path = unquote(urlparse(base_url).path)
+              if not parsed_path.startswith(expected_dir):
+                  continue
+
+              filename = parsed_path[len(expected_dir):]
+              if not filename or "/" in filename or not filename.lower().endswith(ext):
+                  continue
+
+              name_lower = filename.lower()
+              if "debug" in name_lower:
+                  continue
+
+              if OS_NAME == "Windows":
+                  if "cross" in name_lower:
+                      if not (is_win32 and "i386-win32" in name_lower):
+                          continue
+                  elif not name_lower.startswith("lazarus-"):
+                      continue
+
+              download_url = raw_link if raw_link.endswith("/download") else f"{base_url}/download"
+              files[filename] = download_url
+
+          if not files:
+              print(f"No matching {ext} files found in {rss_url}", file=sys.stderr)
+              sys.exit(1)
+
+          os.makedirs(LAZ_DOWNLOAD_DIR, exist_ok=True)
+          ordered = sorted(files.keys(), key=lambda f: ("cross" in f.lower(), f.lower()))
+
+          for filename in ordered:
+              dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+              print(f"Downloading {filename}")
+              download_with_retry(files[filename], dest)
+
+          if OS_NAME == "Windows":
+              os.environ["PATH"] += os.pathsep + r"C:\Lazarus"
+              for filename in ordered:
+                  dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+                  print(f"Installing {filename}")
+                  subprocess.check_call([dest, "/VERYSILENT", r"/DIR=C:\Lazarus"])
+          elif OS_NAME == "Linux":
+              deb_paths = [os.path.join(LAZ_DOWNLOAD_DIR, filename) for filename in ordered]
+              print(f"Installing {len(deb_paths)} .deb package(s)")
+              subprocess.check_call(["sudo", "dpkg", "--force-overwrite", "-i"] + deb_paths)
+
+      - name: Get packages from GitHub
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Register packages in lazbuild
+        run: |
+          lazbuild --add-package-link dependency/metadarkstyle/metadarkstyle.lpk
+          lazbuild --add-package-link dependency/ovocomponents/ovocomponents.lpk
+
+      - name: Build OvoPlayer and create DEB
+        env:
+          VER: ${{ env.PREVIEW_VERSION }}
+        run: |
+          lazbuild --os=linux --cpu=x86_64 --build-mode=Release "src/ovoplayer.lpi"
+          lazbuild --os=linux --cpu=x86_64 --build-mode=Release "tools/ovoplayerctrl/ovoplayerctrl.lpi"
+          mkdir -p dist
+          if [ -f "./create_deb.sh" ]; then
+            chmod +x ./create_deb.sh
+            ARCH=amd64 ./create_deb.sh
+          else
+            echo "create_deb.sh not found in repository root" >&2
+            exit 1
+          fi
+          find . -maxdepth 3 -name "*.deb" ! -path "./.laz/*" ! -path "./dist/*" -exec cp {} dist/ \;
+          ls -lh dist
+
+      - name: Upload Linux amd64 DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovoplayer-linux-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  build-linux-32:
+    name: Linux i386 DEB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Get packages from GitHub
+        run: |
+          git clone --depth 1 https://github.com/zamtmn/metadarkstyle.git dependency/metadarkstyle
+          git clone --depth 1 https://github.com/varianus/ovocomponents.git dependency/ovocomponents
+
+      - name: Build OvoPlayer and create i386 DEB in container
+        env:
+          LAZ_VER: ${{ env.LAZ_VER }}
+          VER: ${{ env.PREVIEW_VERSION }}
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e LAZ_VER="$LAZ_VER" \
+            -e VER="$VER" \
+            i386/debian:bookworm \
+            bash -euo pipefail -c '
+              apt-get update &&
+              apt-get install -y --no-install-recommends \
+                curl ca-certificates python3 libxml2-utils libdbus-glib-1-dev \
+                libgtk-3-dev dpkg-dev fakeroot binutils file &&
+              python3 - <<'"'"'PY'"'"' &&
+          import os
+          import subprocess
+          import sys
+          import time
+          import xml.etree.ElementTree as ET
+          from urllib.parse import quote, unquote, urlparse
+
+          LAZ_VER = os.environ["LAZ_VER"]
+          LAZ_DOWNLOAD_DIR = ".laz-i386"
+          folder = f"Lazarus Linux i386 DEB/Lazarus {LAZ_VER}"
+          ext = ".deb"
+
+          rss_url = (
+              "https://sourceforge.net/projects/lazarus/rss?path="
+              + quote(f"/{folder}", safe="/")
+              + "&limit=100"
+          )
+          expected_dir = f"/projects/lazarus/files/{folder.strip('/')}/"
+
+          def download_with_retry(url, dest, attempts=4):
+              for attempt in range(1, attempts + 1):
+                  if os.path.exists(dest):
+                      os.remove(dest)
+                  rc = subprocess.call(["curl", "-fsSL", url, "-o", dest])
+                  if rc == 0:
+                      return
+                  print(
+                      f"Download failed for {dest} (exit {rc}), attempt {attempt}/{attempts}",
+                      file=sys.stderr,
+                  )
+                  if attempt == attempts:
+                      sys.exit(rc)
+                  time.sleep(5)
+
+          print(f"Fetching RSS feed: {rss_url}")
+          xml_data = subprocess.check_output(["curl", "-fsSL", rss_url])
+          root = ET.fromstring(xml_data)
+
+          files = {}
+          for link_el in root.findall(".//item/link"):
+              raw_link = (link_el.text or "").strip()
+              if not raw_link:
+                  continue
+
+              base_url = raw_link[:-9] if raw_link.endswith("/download") else raw_link
+              parsed_path = unquote(urlparse(base_url).path)
+              if not parsed_path.startswith(expected_dir):
+                  continue
+
+              filename = parsed_path[len(expected_dir):]
+              if not filename or "/" in filename or not filename.lower().endswith(ext):
+                  continue
+
+              if "debug" in filename.lower():
+                  continue
+
+              download_url = raw_link if raw_link.endswith("/download") else f"{base_url}/download"
+              files[filename] = download_url
+
+          if not files:
+              print(f"No matching {ext} files found in {rss_url}", file=sys.stderr)
+              sys.exit(1)
+
+          os.makedirs(LAZ_DOWNLOAD_DIR, exist_ok=True)
+          ordered = sorted(files.keys(), key=lambda f: ("cross" in f.lower(), f.lower()))
+
+          for filename in ordered:
+              dest = os.path.join(LAZ_DOWNLOAD_DIR, filename)
+              print(f"Downloading {filename}")
+              download_with_retry(files[filename], dest)
+
+          deb_paths = [os.path.join(LAZ_DOWNLOAD_DIR, filename) for filename in ordered]
+          print(f"Installing {len(deb_paths)} .deb package(s)")
+          cmd = ["dpkg", "--force-overwrite", "-i"] + deb_paths
+          if os.geteuid() != 0:
+              cmd.insert(0, "sudo")
+          subprocess.check_call(cmd)
+          PY
+              lazbuild --add-package-link dependency/metadarkstyle/metadarkstyle.lpk &&
+              lazbuild --add-package-link dependency/ovocomponents/ovocomponents.lpk &&
+              lazbuild --os=linux --cpu=i386 --build-mode=Release "src/ovoplayer.lpi" &&
+              lazbuild --os=linux --cpu=i386 --build-mode=Release "tools/ovoplayerctrl/ovoplayerctrl.lpi" &&
+              mkdir -p dist-i386 &&
+              if [ -f "./create_deb.sh" ]; then
+                chmod +x ./create_deb.sh &&
+                ARCH=i386 ./create_deb.sh
+              else
+                echo "create_deb.sh not found in repository root" >&2
+                exit 1
+              fi &&
+              find . -maxdepth 3 -name "*.deb" ! -path "./.laz-i386/*" ! -path "./dist-i386/*" -exec cp {} dist-i386/ \; &&
+              chmod -R a+rX dist-i386 &&
+              ls -lh dist-i386
+            '
+
+      - name: Upload Linux i386 DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovoplayer-linux-i386
+          path: dist-i386/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Preview Release
+    needs: [build-windows, build-linux-64, build-linux-32]
+    if: ${{ inputs.publish_prerelease }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create preview pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.PREVIEW_VERSION }}
+          name: OvoPlayer ${{ env.PREVIEW_VERSION }}
+          prerelease: true
+          make_latest: "false"
+          generate_release_notes: true
+          files: release-assets/*

@@ -83,8 +83,9 @@ type
   private
     fPadding: Integer;
     fTotalSize: DWORD;
+    fTagUnsync: boolean;
     procedure DecodeFrameToImage(Frame: TID3Frame; Image: TImageElement);
-    function GetBestMatch(Index1, Index2: integer; NewFrame: boolean): string;
+    procedure LoadLazyImage(Sender: TObject);
     function GetRealSize: DWord;
     function ImportFromID3V1(AStream: TStream): boolean;
     function IsValid(ID: string): boolean;
@@ -115,7 +116,7 @@ const
 
 implementation
 
-uses CommonFunctions, ID3v1Genres, lazutf8, LazUTF16;
+uses CommonFunctions, ID3v1Genres, lazutf8, LazUTF16, zstream;
 
 type
 
@@ -164,12 +165,13 @@ const
 
   { TID3Tags }
 
-function TID3Tags.GetBestMatch(Index1, Index2: integer; NewFrame: boolean): string;
+procedure TID3Tags.LoadLazyImage(Sender: TObject);
+var
+  Img: TImageElement;
 begin
-  Result := GetFrameValue(ID3V2_KNOWNFRAME[Index1, NewFrame]);
-  if Result = '' then
-    Result := GetFrameValue(ID3V2_KNOWNFRAME[Index2, NewFrame]);
-
+  Img := TImageElement(Sender);
+  if Assigned(Img) and (Img.FrameRef is TID3Frame) then
+    DecodeFrameToImage(TID3Frame(Img.FrameRef), Img);
 end;
 
 function TID3Tags.GetRealSize: DWord;
@@ -182,8 +184,9 @@ begin
     HeadSize := 6;
 
   Result := 0;
-  for i := 0 to Count -1 do
-    Result := Result + Frames[i].Size + HeadSize;
+  for i := 0 to Count - 1 do
+    if Frames[i].Size > 0 then
+      Result := Result + Frames[i].Size + HeadSize;
 end;
 
 function TID3Tags.ImportFromID3V1(AStream: TStream): boolean;
@@ -199,39 +202,39 @@ begin
     exit;
 
   version := TAG_VERSION_2_3;
-  if trim(V1Rec.Artist) <> '' then
+  if CleanFixedString(V1Rec.Artist) <> '' then
   begin
     Frame := TID3Frame.Create('TPE1');
     Frame.Tagger := Self;
     frame.fFlags := 0;
-    Frame.AsString := ISO_8859_1ToUTF8(trim(V1Rec.Artist));
+    Frame.AsString := ISO_8859_1ToUTF8(CleanFixedString(V1Rec.Artist));
     Add(Frame);
   end;
 
-  if trim(V1Rec.Album) <> '' then
+  if CleanFixedString(V1Rec.Album) <> '' then
   begin
     Frame := TID3Frame.Create('TALB');
     Frame.Tagger := Self;
     frame.fFlags := 0;
-    Frame.AsString := ISO_8859_1ToUTF8(trim(V1Rec.Album));
+    Frame.AsString := ISO_8859_1ToUTF8(CleanFixedString(V1Rec.Album));
     Add(Frame);
   end;
 
-  if trim(V1Rec.Title) <> '' then
+  if CleanFixedString(V1Rec.Title) <> '' then
   begin
     Frame := TID3Frame.Create('TIT2');
     Frame.Tagger := Self;
     frame.fFlags := 0;
-    Frame.AsString := ISO_8859_1ToUTF8(trim(V1Rec.Title));
+    Frame.AsString := ISO_8859_1ToUTF8(CleanFixedString(V1Rec.Title));
     Add(Frame);
   end;
 
-  if trim(V1Rec.Year) <> '' then
+  if CleanFixedString(V1Rec.Year) <> '' then
   begin
     Frame := TID3Frame.Create('TYER');
     Frame.Tagger := Self;
     frame.fFlags := 0;
-    Frame.AsString := ISO_8859_1ToUTF8(trim(V1Rec.Year));
+    Frame.AsString := ISO_8859_1ToUTF8(CleanFixedString(V1Rec.Year));
     Add(Frame);
   end;
 
@@ -246,29 +249,32 @@ begin
 
   if V1Rec.Stopper = #00 then
   begin
-    if trim(V1Rec.Comment) <> '' then
+    if CleanFixedString(V1Rec.Comment) <> '' then
     begin
       Frame := TID3FrameComment.Create('COMM');
       Frame.Tagger := Self;
       frame.fFlags := 0;
-      Frame.AsString := ISO_8859_1ToUTF8(trim(V1Rec.Comment));
+      Frame.AsString := ISO_8859_1ToUTF8(CleanFixedString(V1Rec.Comment));
       Add(Frame);
     end;
 
-    Frame := TID3Frame.Create('TRCK');
-    Frame.Tagger := Self;
-    frame.fFlags := 0;
-    Frame.AsString := ISO_8859_1ToUTF8(IntToStr(v1rec.track));
-    Add(Frame);
+    if V1Rec.track > 0 then
+    begin
+      Frame := TID3Frame.Create('TRCK');
+      Frame.Tagger := Self;
+      frame.fFlags := 0;
+      Frame.AsString := ISO_8859_1ToUTF8(IntToStr(v1rec.track));
+      Add(Frame);
+    end;
 
   end
   else
-    if trim(V1Rec.Comment + V1Rec.stopper + char(V1Rec.track)) <> '' then
+    if trim(CleanFixedString(V1Rec.Comment) + V1Rec.stopper + char(V1Rec.track)) <> '' then
     begin
-      Frame := TID3Frame.Create('COMM');
+      Frame := TID3FrameComment.Create('COMM');
       Frame.Tagger := Self;
       frame.fFlags := 0;
-      Frame.AsString := trim(V1Rec.Comment + V1Rec.stopper + char(V1Rec.track));
+      Frame.AsString := ISO_8859_1ToUTF8(trim(V1Rec.Comment + V1Rec.stopper + char(V1Rec.track)));
       Add(Frame);
     end;
   Result := True;
@@ -298,7 +304,10 @@ begin
   Result := False;
   if Version < TAG_VERSION_2_3 then
   begin
-    AStream.Read(HeaderOld, SizeOf(HeaderOld));
+    if AStream.Read(HeaderOld, SizeOf(HeaderOld)) <> SizeOf(HeaderOld) then
+      Exit;
+    if HeaderOld.ID[0] = #0 then
+      Exit;
     ID    := string(HeaderOld.ID);
     Flags := 0;
     if not IsValid(ID) then
@@ -307,11 +316,14 @@ begin
   end
   else
   begin
-    AStream.Read(Header, 10);
+    if AStream.Read(Header, 10) <> 10 then
+      Exit;
+    if Header.ID[0] = #0 then
+      Exit;
     id := string(Header.ID);
     if not IsValid(ID) then
       exit; // Corruption protection
-    Flags := Header.Flags;
+    Flags := BEToN(Header.Flags);
     if Version >= TAG_VERSION_2_4 then
       DataSize := SyncSafe_Decode(Header.Size)
     else
@@ -326,27 +338,132 @@ end;
 function TID3Tags.GetCommonTags: TCommonTags;
 var
   UseOldTag: boolean;
+  i: integer;
+  Frame: TFrameElement;
+  FID: string;
+  ArtistPrimary, ArtistFallback: string;
+  TitlePrimary, TitleFallback: string;
+  AlbumPrimary, AlbumFallback: string;
+  YearPrimary, YearFallback: string;
+  AlbumArtistVal, TrackStr, GenreStr: string;
+  CommEmptyDesc, CommAny, CommFallback: string;
+  HasEmptyDescComm: boolean;
 begin
   Result := inherited GetCommonTags;
   UseOldTag := (Version <= TAG_VERSION_2_2) and not FromV1;
 
-  Result.Artist := GetBestMatch(2, 14, UseOldTag);
-  Result.Title  := GetBestMatch(1, 15, UseOldTag);
-  Result.Album  := GetBestMatch(3, 16, UseOldTag);
-  Result.Year   := GetBestMatch(13, 5, UseOldTag);
-  Result.AlbumArtist := GetContent(GetFrameValue(ID3V2_KNOWNFRAME[18, UseOldTag]), Result.Artist);
-  Result.Track  := ExtractTrack(GetFrameValue(ID3V2_KNOWNFRAME[4, UseOldTag]));
-  Result.TrackString := GetFrameValue(ID3V2_KNOWNFRAME[4, UseOldTag]);
+  ArtistPrimary := ''; ArtistFallback := '';
+  TitlePrimary := ''; TitleFallback := '';
+  AlbumPrimary := ''; AlbumFallback := '';
+  YearPrimary := ''; YearFallback := '';
+  AlbumArtistVal := ''; TrackStr := ''; GenreStr := '';
+  CommEmptyDesc := ''; CommAny := ''; CommFallback := '';
+  HasEmptyDescComm := False;
 
-  Result.Comment  := GetFrameValue(ID3V2_KNOWNFRAME[7, UseOldTag]);
-  Result.Genre    := ExtractGenre(GetFrameValue(ID3V2_KNOWNFRAME[6, UseOldTag]));
+  for i := 0 to Count - 1 do
+  begin
+    Frame := Frames[i];
+    FID := Frame.ID;
+    if SameText(FID, ID3V2_KNOWNFRAME[2, UseOldTag]) then
+    begin
+      if ArtistPrimary = '' then ArtistPrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[14, UseOldTag]) then
+    begin
+      if ArtistFallback = '' then ArtistFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[1, UseOldTag]) then
+    begin
+      if TitlePrimary = '' then TitlePrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[15, UseOldTag]) then
+    begin
+      if TitleFallback = '' then TitleFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[3, UseOldTag]) then
+    begin
+      if AlbumPrimary = '' then AlbumPrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[16, UseOldTag]) then
+    begin
+      if AlbumFallback = '' then AlbumFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[13, UseOldTag]) then
+    begin
+      if YearPrimary = '' then YearPrimary := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[5, UseOldTag]) then
+    begin
+      if YearFallback = '' then YearFallback := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[18, UseOldTag]) then
+    begin
+      if AlbumArtistVal = '' then AlbumArtistVal := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[4, UseOldTag]) then
+    begin
+      if TrackStr = '' then TrackStr := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[6, UseOldTag]) then
+    begin
+      if GenreStr = '' then GenreStr := Frame.AsString;
+    end
+    else if SameText(FID, ID3V2_KNOWNFRAME[7, UseOldTag]) then
+    begin
+      if Frame is TID3FrameComment then
+      begin
+        if not HasEmptyDescComm then
+        begin
+          if CommAny = '' then
+          begin
+            CommAny := Frame.AsString;
+            if TID3FrameComment(Frame).Description = '' then
+            begin
+              CommEmptyDesc := CommAny;
+              HasEmptyDescComm := True;
+            end;
+          end
+          else
+          begin
+            if TID3FrameComment(Frame).Description = '' then
+            begin
+              CommEmptyDesc := Frame.AsString;
+              HasEmptyDescComm := True;
+            end;
+          end;
+        end;
+      end
+      else if CommFallback = '' then
+        CommFallback := Frame.AsString;
+    end;
+  end;
+
+  Result.Artist := GetContent(ArtistPrimary, ArtistFallback);
+  Result.Title  := GetContent(TitlePrimary, TitleFallback);
+  Result.Album  := GetContent(AlbumPrimary, AlbumFallback);
+  Result.Year   := GetContent(YearPrimary, YearFallback);
+  Result.AlbumArtist := GetContent(AlbumArtistVal, Result.Artist);
+  Result.TrackString := TrackStr;
+  Result.Track  := ExtractTrack(TrackStr);
+
+  if HasEmptyDescComm then
+    Result.Comment := CommEmptyDesc
+  else if CommAny <> '' then
+    Result.Comment := CommAny
+  else
+    Result.Comment := CommFallback;
+
+  Result.Genre    := ExtractGenre(GenreStr);
   Result.HasImage := ImageCount > 0;
-
 end;
 
 procedure TID3Tags.SetCommonTags(CommonTags: TCommonTags);
 var
   UseOldTag: boolean;
+  CommID, YearID, DateID: string;
+  i: integer;
+  CommFrame: TID3FrameComment;
+  FoundEmptyComm: boolean;
 begin
   inherited SetCommonTags(CommonTags);
   if Version = 0 then
@@ -357,63 +474,127 @@ begin
   SetFrameValue(ID3V2_KNOWNFRAME[1, UseOldTag], CommonTags.Title, TID3Frame);
   SetFrameValue(ID3V2_KNOWNFRAME[3, UseOldTag], CommonTags.Album, TID3Frame);
 
-  // Use TYER insted of TRDC inf its only 4 chars,
+  YearID := ID3V2_KNOWNFRAME[5, UseOldTag];
+  DateID := ID3V2_KNOWNFRAME[13, UseOldTag];
+  // Use TYER instead of TDRC if it's only 4 chars, and keep TDRC updated on v2.4 or when already present
   if (CommonTags.Year.Length = 4) and isValidYear(CommonTags.Year) then
-     SetFrameValue(ID3V2_KNOWNFRAME[5, UseOldTag], CommonTags.Year, TID3Frame)
+  begin
+    SetFrameValue(YearID, CommonTags.Year, TID3Frame);
+    if (Version >= TAG_VERSION_2_4) or Assigned(FramesByID[DateID]) then
+      SetFrameValue(DateID, CommonTags.Year, TID3Frame);
+  end
   else
-    SetFrameValue(ID3V2_KNOWNFRAME[13, UseOldTag], CommonTags.Year, TID3Frame);
+    SetFrameValue(DateID, CommonTags.Year, TID3Frame);
 
   SetFrameValue(ID3V2_KNOWNFRAME[18, UseOldTag], CommonTags.AlbumArtist, TID3Frame);
   SetFrameValue(ID3V2_KNOWNFRAME[4, UseOldTag], CommonTags.TrackString, TID3Frame);
-  SetFrameValue(ID3V2_KNOWNFRAME[7, UseOldTag], CommonTags.Comment, TID3FrameComment);
+
+  CommID := ID3V2_KNOWNFRAME[7, UseOldTag];
+  FoundEmptyComm := False;
+  for i := 0 to Count - 1 do
+    if (AnsiCompareText(Frames[i].ID, CommID) = 0) and (Frames[i] is TID3FrameComment) then
+    begin
+      CommFrame := TID3FrameComment(Frames[i]);
+      CommFrame.AsString; // ensure Description and LanguageID are parsed
+      if CommFrame.Description = '' then
+      begin
+        CommFrame.AsString := CommonTags.Comment;
+        FoundEmptyComm := True;
+        Break;
+      end;
+    end;
+  if (not FoundEmptyComm) and (CommonTags.Comment <> '') then
+  begin
+    CommFrame := TID3FrameComment.Create(CommID);
+    CommFrame.Tagger := Self;
+    CommFrame.LanguageID := 'xxx';
+    CommFrame.Description := '';
+    CommFrame.AsString := CommonTags.Comment;
+    Add(CommFrame);
+  end;
+
   SetFrameValue(ID3V2_KNOWNFRAME[6, UseOldTag], CommonTags.Genre, TID3Frame);
 
 end;
 
 procedure TID3Tags.DecodeFrameToImage(Frame: TID3Frame; Image: TImageElement);
 var
-  wData: pchar;
+  wData: pbyte;
   wDatasize: Dword;
   Encoding: byte;
+  i, strLen: DWord;
+  picFmt: string;
 begin
+  if Frame.fSize < 4 then
+    exit;
   image.FrameRef := Frame;
-  wData     := PChar((Frame.Data));
+  wData     := pbyte(@Frame.Data[1]);
   wDatasize := Frame.fSize;
-  Encoding  := pbyte(wData)^;
+  Encoding  := wData^;
   Inc(wData);
   Dec(wDatasize);
-  image.MIMEType := pansichar(wData);
-  Inc(wData, Length(image.MIMEType) + 1);
-  Dec(wDataSize, Length(image.MIMEType) + 1);
 
-  if Version > TAG_VERSION_2_2 then
+  if (Version <= TAG_VERSION_2_2) and (Frame.ID = 'PIC') then
   begin
-    Image.PictureType := pbyte(wData)^;
-    Inc(wData, 1);
-    Dec(wDatasize, 1);
+    if wDatasize < 3 then exit;
+    SetString(picFmt, PAnsiChar(wData), 3);
+    picFmt := UpperCase(picFmt);
+    if picFmt = 'JPG' then
+      image.MIMEType := 'image/jpeg'
+    else if picFmt = 'PNG' then
+      image.MIMEType := 'image/png'
+    else
+      image.MIMEType := picFmt;
+    Inc(wData, 3);
+    Dec(wDatasize, 3);
+  end
+  else
+  begin
+    strLen := 0;
+    while (strLen < wDatasize) and (wData[strLen] <> 0) do
+      Inc(strLen);
+    SetString(image.MIMEType, PAnsiChar(wData), strLen);
+    if strLen < wDatasize then
+      Inc(strLen);
+    Inc(wData, strLen);
+    Dec(wDatasize, strLen);
   end;
 
-  if (pWord(wData)^ = $fffe) or (pWord(wData)^ = $fefF) then
-  begin
-    Inc(wData, 2);
-    Dec(wDatasize, 2);
-  end;
+  if wDatasize < 1 then exit;
+  Image.PictureType := wData^;
+  Inc(wData, 1);
+  Dec(wDatasize, 1);
 
   if (encoding = 0) or (encoding = 3) then  //ISO-8859-1 or UTF-8
   begin
-    image.Description := pansichar(wData);
-    Inc(wData, Length(image.Description) + 1);
-    Dec(wDataSize, Length(image.Description) + 1);
+    strLen := 0;
+    while (strLen < wDatasize) and (wData[strLen] <> 0) do
+      Inc(strLen);
+    image.Description := ExtractString(encoding, wData, strLen);
+    if strLen < wDatasize then
+      Inc(strLen);
+    Inc(wData, strLen);
+    Dec(wDatasize, strLen);
   end
   else  // UTF-16
   begin
-    image.Description := pwidechar(wData);
-    Inc(wData, Length(image.Description) * 2 + 2);
-    Dec(wDataSize, Length(image.Description) * 2 + 2);
+    i := 0;
+    while (i + 1 < wDatasize) and not ((wData[i] = 0) and (wData[i + 1] = 0)) do
+      Inc(i, 2);
+    image.Description := ExtractString(encoding, wData, i);
+    if i + 2 <= wDatasize then
+      Inc(i, 2)
+    else
+      i := wDatasize;
+    Inc(wData, i);
+    Dec(wDatasize, i);
   end;
 
-  Image.Image.WriteBuffer(wData[0], wDatasize);
-  image.Image.Position := 0;
+  if wDatasize > 0 then
+  begin
+    Image.Image.WriteBuffer(wData^, wDatasize);
+    image.Image.Position := 0;
+  end;
 end;
 
 function TID3Tags.WriteToStream(AStream: TStream): DWord;
@@ -436,7 +617,8 @@ begin
   tmpSize := 0;
 
   for i := 0 to Count - 1 do
-    tmpSize := tmpSize + Frames[i].Size + HeadSize;
+    if Frames[i].Size > 0 then
+      tmpSize := tmpSize + Frames[i].Size + HeadSize;
 
   if fPadding > 0 then
     inc(tmpSize, fPadding);
@@ -459,15 +641,19 @@ end;
 function TID3Tags.ReadFromStream(AStream: TStream; ExtInfo: pointer = nil): boolean;
 var
   header: TID3Header;
-  //  Transferred: DWord;
   Frame: TID3Frame;
   Image: TImageElement;
   Stop: boolean;
   HeaderInfo: RHeaderInfo;
+  TagStream: TStream;
+  UnsyncStream: TMemoryStream;
+  RawBuf: array of byte;
+  ExtSize: DWord;
+  i, outLen: DWord;
+  TagEnd: int64;
 begin
   Result := False;
   FromV1 := False;
-  ;
   AStream.Read(header, SizeOf(header));
   if header.Marker <> ID3_HEADER_MARKER then
   begin
@@ -476,42 +662,113 @@ begin
     exit;
   end;
 
-  Version := header.Version;
+  Version := header.Version and $FF;
   fTotalSize := SyncSafe_Decode(header.size);
   fPadding := fTotalSize;
+  fTagUnsync := False;
   Stop := False;
-  if (Version in [TAG_VERSION_2_2..TAG_VERSION_2_4]) and (fTotalSize > 0) then
-    while (AStream.Position < (fTotalSize + SizeOf(header))) and not stop do
-    begin
-      if not ReadTagHeader(AStream, HeaderInfo.ID, HeaderInfo.DataSize, HeaderInfo.Flags) then
-      begin
-        Stop := True;
-        Continue;
-      end;
-      if (HeaderInfo.ID = 'COMM') or (HeaderInfo.ID = 'COM') then
-        Frame := TID3FrameComment.Create
-      else
-        Frame := TID3Frame.Create;
+  UnsyncStream := nil;
+  TagStream := AStream;
 
-      Frame.Tagger := self;
-      if Frame.ReadFromStream(AStream, @HeaderInfo) then
+  try
+    if (Version in [TAG_VERSION_2_2..TAG_VERSION_2_4]) and (fTotalSize > 0) then
+    begin
+      if (header.Flags and $80) <> 0 then
       begin
-        Add(Frame);
-        if (Frame.ID = 'APIC') or (Frame.ID = 'PIC') then
+        fTagUnsync := True;
+        SetLength(RawBuf, fTotalSize);
+        AStream.Read(RawBuf[0], fTotalSize);
+        UnsyncStream := TMemoryStream.Create;
+        UnsyncStream.SetSize(fTotalSize);
+        outLen := 0;
+        i := 0;
+        while i < fTotalSize do
         begin
-          image := TImageElement.Create;
-          DecodeFrameToImage(Frame, Image);
-          AddImage(Image);
+          PByte(UnsyncStream.Memory)[outLen] := RawBuf[i];
+          Inc(outLen);
+          if (RawBuf[i] = $FF) and (i + 1 < fTotalSize) and (RawBuf[i + 1] = $00) then
+            Inc(i, 2)
+          else
+            Inc(i);
         end;
+        UnsyncStream.SetSize(outLen);
+        UnsyncStream.Position := 0;
+        TagStream := UnsyncStream;
+        TagEnd := outLen;
+      end
+      else if not (AStream is TCustomMemoryStream) then
+      begin
+        outLen := fTotalSize;
+        if Int64(outLen) > AStream.Size - AStream.Position then
+          outLen := DWord(AStream.Size - AStream.Position);
+        if outLen > 0 then
+        begin
+          SetLength(RawBuf, outLen);
+          AStream.ReadBuffer(RawBuf[0], outLen);
+          UnsyncStream := TMemoryStream(TReadOnlyMemoryStream.Create(@RawBuf[0], outLen));
+          TagStream := UnsyncStream;
+          TagEnd := outLen;
+        end
+        else
+          TagEnd := 0;
       end
       else
+        TagEnd := AStream.Position + fTotalSize;
+
+      // Skip ID3v2.3 / ID3v2.4 Extended Header if present (Flags bit 6 = $40)
+      if (Version >= TAG_VERSION_2_3) and ((header.Flags and $40) <> 0) and (TagStream.Position + 4 <= TagEnd) then
       begin
-        FreeAndNil(Frame);
-        Stop := True;
+        TagStream.Read(ExtSize, SizeOf(ExtSize));
+        if Version >= TAG_VERSION_2_4 then
+        begin
+          ExtSize := SyncSafe_Decode(ExtSize);
+          if ExtSize > 4 then
+            TagStream.Seek(ExtSize - 4, soFromCurrent);
+        end
+        else
+        begin
+          ExtSize := BEToN(ExtSize);
+          TagStream.Seek(ExtSize, soFromCurrent);
+        end;
       end;
-      if not stop then
-        Dec(fPadding, Frame.Size);
+
+      while (TagStream.Position < TagEnd) and not stop do
+      begin
+        if not ReadTagHeader(TagStream, HeaderInfo.ID, HeaderInfo.DataSize, HeaderInfo.Flags) then
+        begin
+          Stop := True;
+          Continue;
+        end;
+        if (HeaderInfo.ID = 'COMM') or (HeaderInfo.ID = 'COM') then
+          Frame := TID3FrameComment.Create
+        else
+          Frame := TID3Frame.Create;
+
+        Frame.Tagger := self;
+        if Frame.ReadFromStream(TagStream, @HeaderInfo) then
+        begin
+          Add(Frame);
+          if (Frame.ID = 'APIC') or (Frame.ID = 'PIC') then
+          begin
+            image := TImageElement.Create;
+            image.ID := Frame.ID;
+            image.FrameRef := Frame;
+            image.SetLazyLoader(@LoadLazyImage);
+            AddImage(Image);
+          end;
+        end
+        else
+        begin
+          FreeAndNil(Frame);
+          Stop := True;
+        end;
+        if not stop then
+          Dec(fPadding, HeaderInfo.DataSize);
+      end;
     end;
+  finally
+    UnsyncStream.Free;
+  end;
 
   Result := Count > 0;
   if Result then
@@ -539,53 +796,66 @@ var
   DescBytes, CommentBytes: rawbytestring;
   HasBOM: boolean;
 begin
-  Result      := '';
+  Result := '';
+  if (fSize < 4) or (Length(Data) < 4) then
+    Exit;
   EncodingByte := byte(Data[1]);
   fLanguageID := copy(Data, 2, 3);
 
   SeparatorIdx := -1;
   if (EncodingByte = $01) or (EncodingByte = $02) then
-    begin
+  begin
     I := 5;
-    while I < (size - 1) do
+    while I + 1 <= size do
     begin
       if (Data[I] = #00) and (Data[I + 1] = #00) then
       begin
         SeparatorIdx := I;
         Break;
-    end;
+      end;
       Inc(I, 2);
-  end;
+    end;
 
     if SeparatorIdx <> -1 then
     begin
       DescBytes    := Copy(Data, 5, SeparatorIdx - 5);
-      CommentBytes := Copy(Data, SeparatorIdx + 2, (size - SeparatorIdx + 2));
+      if SeparatorIdx + 2 <= size then
+        CommentBytes := Copy(Data, SeparatorIdx + 2, size - SeparatorIdx - 1)
+      else
+        SetLength(CommentBytes, 0);
     end
     else
     begin
-      DescBytes := Copy(Data, 5, Size - 5);
+      if size >= 5 then
+        DescBytes := Copy(Data, 5, size - 4)
+      else
+        SetLength(DescBytes, 0);
       SetLength(CommentBytes, 0);
     end;
   end
   else
-
   begin
-    for I := 4 to (size - 1) do
+    for I := 5 to size do
       if Data[I] = #00 then
       begin
         SeparatorIdx := I;
         Break;
-  end;
+      end;
 
     if SeparatorIdx <> -1 then
   begin
       DescBytes    := Copy(Data, 5, SeparatorIdx - 5);
-      CommentBytes := Copy(Data, SeparatorIdx + 1, (size - SeparatorIdx + 1));
+      if SeparatorIdx + 1 <= size then
+        CommentBytes := Copy(Data, SeparatorIdx + 1, size - SeparatorIdx)
+      else
+        SetLength(CommentBytes, 0);
   end
   else
   begin
-      DescBytes := Copy(Data, 5, Size - 5);
+      if size >= 5 then
+        DescBytes := Copy(Data, 5, size - 4)
+      else
+        SetLength(DescBytes, 0);
       SetLength(CommentBytes, 0);
     end;
   end;
@@ -627,21 +897,24 @@ begin
     exit;
   end;
 
+  if Length(fLanguageID) < 3 then
+    fLanguageID := '   ';
+
   if TID3Tags(Tagger).Version >= TAG_VERSION_2_4 then
   begin
-    Inc(fSize, 1 + LanguageOffset);
     DescriptionLength := Length(fDescription) + 1;
-    Inc(fSize, DescriptionLength);
+    fSize := 1 + LanguageOffset + DescriptionLength + Length(UTF8_Value);
 
     SetLength(Data, fSize);
     Data[1] := #03;  // UTF-8
     Data[2] := fLanguageID[1];
     Data[3] := fLanguageID[2];
     Data[4] := fLanguageID[3];
-    StrPCopy(@(Data[2 + LanguageOffset]), fDescription);
-    Data[2 + LanguageOffset + DescriptionLength] := #00;
-    StrPCopy(@(Data[2 + LanguageOffset + DescriptionLength]), UTF8_Value);
-    //   Data[fsize] := #00;
+    if Length(fDescription) > 0 then
+      Move(fDescription[1], Data[5], Length(fDescription));
+    Data[5 + Length(fDescription)] := #00;
+    if Length(UTF8_Value) > 0 then
+      Move(UTF8_Value[1], Data[6 + Length(fDescription)], Length(UTF8_Value));
   end
   else
   begin
@@ -662,7 +935,8 @@ begin
     Data[Offset + 2] := #$FE;
     Inc(offset, 2);
 
-    Move(pbyte(UTF16_Description)^, pbyte(@Data[Offset + 1])^, DescriptionLength * SizeOf(unicodechar));
+    if DescriptionLength > 0 then
+      Move(UTF16_Description[1], Data[Offset + 1], DescriptionLength * SizeOf(unicodechar));
     Inc(offset, DescriptionLength * SizeOf(unicodechar));
     Data[Offset + 1] := #00;
     Data[Offset + 2] := #00;
@@ -670,9 +944,8 @@ begin
     Data[Offset + 1] := #$FF;
     Data[Offset + 2] := #$FE;
     Inc(offset, 2);
-    Move(pbyte(UTF16_Value)^, pbyte(@Data[Offset + 1])^, Length(UTF16_Value) * SizeOf(unicodechar));
-    //    Data[fSize - 1] := #00;
-    //    Data[fSize]     := #00;
+    if Length(UTF16_Value) > 0 then
+      Move(UTF16_Value[1], Data[Offset + 1], Length(UTF16_Value) * SizeOf(unicodechar));
   end;
 
 end;
@@ -688,6 +961,8 @@ end;
 
 function TID3Frame.GetAsString: string;
 begin
+  if (fSize = 0) or (Length(Data) = 0) or (Length(ID) = 0) then
+    Exit('');
   case
     ID[1] of
     'T', 'W':
@@ -717,8 +992,8 @@ begin
     Inc(fSize, 1);
     SetLength(Data, fSize);
     Data[1] := #03;  // UTF-8
-    StrPCopy(@(Data[2]), xValue);
-    //    Data[fSize] := #00;
+    if Length(xValue) > 0 then
+      Move(xValue[1], Data[2], Length(xValue));
   end
   else
   begin
@@ -729,9 +1004,8 @@ begin
     Data[2] := #$FF;
     Data[3] := #$FE;
 
-    Move(pbyte(wValue)^, pbyte(@Data[4])^, Length(wValue) * SizeOf(unicodechar));
-    //    Data[fSize - 1] := #00;
-    //    Data[fSize]     := #00;
+    if Length(wValue) > 0 then
+      Move(pbyte(wValue)^, pbyte(@Data[4])^, Length(wValue) * SizeOf(unicodechar));
   end;
 
 end;
@@ -783,7 +1057,7 @@ begin
       header.Size := SyncSafe_Encode(fSize)
     else
       Header.Size := NtoBE(fSize);
-    Header.Flags := fFlags;
+    Header.Flags := NtoBE(Word(fFlags));
     headsize := 10;
     AStream.Write(Header, headsize);
   end
@@ -802,17 +1076,189 @@ begin
 end;
 
 function TID3Frame.ReadFromStream(AStream: TStream; ExtInfo: pointer = nil): boolean;
+const
+  MAX_DECOMP_SIZE = 64 * 1024 * 1024;
 var
   HeaderInfo: RHeaderInfo;
+  RawData, UnsyncBuf: array of byte;
+  ActualRead, BytesRead: LongInt;
+  TagVer: word;
+  TagUnsync, HasGroupID, IsCompressed, IsEncrypted, IsFrameUnsync, HasDataLen: boolean;
+  FrameFlags: Word;
+  Offset, PayloadLen, ExpectedSize, i, OutIdx: DWord;
+  InStream: TReadOnlyMemoryStream;
+  DecompStream: TDecompressionStream;
+  OutStream: TMemoryStream;
+  Chunk: array[0..16383] of byte;
 begin
-  Result     := False;
+  Result := False;
   HeaderInfo := RHeaderInfo(ExtInfo^);
-  SetLength(Data, HeaderInfo.DataSize + 1);
-  FillByte(Data[1], HeaderInfo.DataSize + 1, 0);
-  AStream.Read(Data[1], HeaderInfo.DataSize);
-  ID := HeaderInfo.ID;
+  if HeaderInfo.DataSize <= 0 then
+    Exit;
 
-  fSize  := HeaderInfo.DataSize;
+  SetLength(RawData, HeaderInfo.DataSize);
+  ActualRead := AStream.Read(RawData[0], HeaderInfo.DataSize);
+  if ActualRead <= 0 then
+    Exit;
+  if ActualRead < HeaderInfo.DataSize then
+    SetLength(RawData, ActualRead);
+
+  ID := HeaderInfo.ID;
+  fFlags := 0;
+  FrameFlags := Word(HeaderInfo.Flags);
+
+  TagVer := TAG_VERSION_2_3;
+  TagUnsync := False;
+  if Assigned(Tagger) and (Tagger is TID3Tags) then
+  begin
+    TagVer := TID3Tags(Tagger).Version;
+    TagUnsync := TID3Tags(Tagger).fTagUnsync;
+  end;
+
+  IsCompressed := False;
+  IsEncrypted := False;
+  IsFrameUnsync := False;
+  HasGroupID := False;
+  HasDataLen := False;
+  ExpectedSize := 0;
+
+  if TagVer = TAG_VERSION_2_3 then
+  begin
+    IsCompressed := (FrameFlags and $0080) <> 0;
+    IsEncrypted := (FrameFlags and $0040) <> 0;
+    HasGroupID := (FrameFlags and $0020) <> 0;
+  end
+  else if TagVer >= TAG_VERSION_2_4 then
+  begin
+    HasGroupID := (FrameFlags and $0040) <> 0;
+    IsCompressed := (FrameFlags and $0008) <> 0;
+    IsEncrypted := (FrameFlags and $0004) <> 0;
+    IsFrameUnsync := (FrameFlags and $0002) <> 0;
+    HasDataLen := (FrameFlags and $0001) <> 0;
+  end;
+
+  if IsFrameUnsync and (not TagUnsync) then
+  begin
+    SetLength(UnsyncBuf, Length(RawData));
+    OutIdx := 0;
+    i := 0;
+    while i < DWord(Length(RawData)) do
+    begin
+      UnsyncBuf[OutIdx] := RawData[i];
+      Inc(OutIdx);
+      if (RawData[i] = $FF) and (i + 1 < DWord(Length(RawData))) and (RawData[i + 1] = $00) then
+        Inc(i, 2)
+      else
+        Inc(i);
+    end;
+    SetLength(UnsyncBuf, OutIdx);
+    RawData := UnsyncBuf;
+  end;
+
+  Offset := 0;
+  PayloadLen := DWord(Length(RawData));
+
+  if TagVer = TAG_VERSION_2_3 then
+  begin
+    if IsCompressed then
+    begin
+      if Offset + 4 > PayloadLen then
+        Exit;
+      ExpectedSize := (DWord(RawData[Offset]) shl 24) or
+                      (DWord(RawData[Offset + 1]) shl 16) or
+                      (DWord(RawData[Offset + 2]) shl 8) or
+                      DWord(RawData[Offset + 3]);
+      Inc(Offset, 4);
+    end;
+    if IsEncrypted then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+    if HasGroupID then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+  end
+  else if TagVer >= TAG_VERSION_2_4 then
+  begin
+    if HasGroupID then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+    if IsEncrypted then
+    begin
+      if Offset + 1 > PayloadLen then
+        Exit;
+      Inc(Offset, 1);
+    end;
+    if HasDataLen then
+    begin
+      if Offset + 4 > PayloadLen then
+        Exit;
+      ExpectedSize := ((DWord(RawData[Offset]) and $7F) shl 21) or
+                      ((DWord(RawData[Offset + 1]) and $7F) shl 14) or
+                      ((DWord(RawData[Offset + 2]) and $7F) shl 7) or
+                      (DWord(RawData[Offset + 3]) and $7F);
+      Inc(Offset, 4);
+    end;
+  end;
+
+  if IsCompressed and (not IsEncrypted) and (Offset < PayloadLen) then
+  begin
+    InStream := TReadOnlyMemoryStream.Create(@RawData[Offset], PayloadLen - Offset);
+    OutStream := TMemoryStream.Create;
+    DecompStream := nil;
+    try
+      if (ExpectedSize > 0) and (ExpectedSize <= MAX_DECOMP_SIZE) then
+        OutStream.SetSize(ExpectedSize);
+      OutStream.Position := 0;
+      try
+        DecompStream := TDecompressionStream.Create(InStream, False);
+        repeat
+          BytesRead := DecompStream.Read(Chunk[0], SizeOf(Chunk));
+          if BytesRead > 0 then
+          begin
+            if OutStream.Position + BytesRead > MAX_DECOMP_SIZE then
+              Break;
+            OutStream.WriteBuffer(Chunk[0], BytesRead);
+          end;
+        until BytesRead = 0;
+        fSize := DWord(OutStream.Position);
+        SetLength(Data, fSize + 1);
+        if fSize > 0 then
+          Move(PByte(OutStream.Memory)^, Data[1], fSize);
+        Data[fSize + 1] := #0;
+      except
+        fSize := 0;
+        SetLength(Data, 0);
+      end;
+    finally
+      DecompStream.Free;
+      OutStream.Free;
+      InStream.Free;
+    end;
+    Result := True;
+    Exit;
+  end;
+
+  if PayloadLen > Offset then
+  begin
+    fSize := PayloadLen - Offset;
+    SetLength(Data, fSize + 1);
+    Move(RawData[Offset], Data[1], fSize);
+    Data[fSize + 1] := #0;
+  end
+  else
+  begin
+    fSize := 0;
+    SetLength(Data, 0);
+  end;
   Result := True;
 end;
 

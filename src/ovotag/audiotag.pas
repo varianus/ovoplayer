@@ -72,14 +72,18 @@ end;
 
 function LoadTags(Song: Tsong): boolean;
 begin
+  if Song.TagLoaded then
+  begin
+    Result := Song.Tags.Title = '';
+    Exit;
+  end;
   Result := FileExists(Song.FullName);
-  if result and not (song.TagLoaded) then
-     begin
-       Song.SetTags(ExtractTags(Song.FullName));
-       Song.TagLoaded := True;
-       Result := Song.Tags.Title = '';
-     end;
-
+  if Result then
+  begin
+    Song.SetTags(ExtractTags(Song.FullName));
+    Song.TagLoaded := True;
+    Result := Song.Tags.Title = '';
+  end;
 end;
 
 function GetFileTagsObject(FileName: string): TTagReader;
@@ -96,13 +100,15 @@ var
   i : Integer;
 begin
   Result := TDummyReader;
-  if AnsiStartsStr('HTTP:\\', UpperCase(FileName)) or
-     AnsiStartsStr('MMS:\\', UpperCase(FileName)) then
+  if ((Length(FileName) >= 7) and (StrLIComp(PChar(FileName), 'HTTP:\\', 7) = 0)) or
+     ((Length(FileName) >= 6) and (StrLIComp(PChar(FileName), 'MMS:\\', 6) = 0)) then
      begin
        exit;
      end;
 
-  ext := lowercase(ExtractFileExt(Filename));
+  ext := lowercase(ExtractFileExt(FileName));
+  if ext = '' then
+    Exit;
 
   for i := Low(AReaderList) to High(AReaderList) do
      if Pos(ext, AReaderList[i].Extensions) > 0 then

@@ -194,19 +194,18 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function ValidFrameAt(const Index: word; Data: array of byte): boolean;
+function ValidFrameAt(const Index: word; const Data: array of byte): boolean;
 var
   HeaderData: array [1..4] of byte;
 begin
   { Check for frame at given position }
+  if (Data[Index] <> $FF) or ((Data[Index + 1] and $E0) <> $E0) then
+    Exit(False);
   HeaderData[1] := Data[Index];
   HeaderData[2] := Data[Index + 1];
   HeaderData[3] := Data[Index + 2];
   HeaderData[4] := Data[Index + 3];
-  if IsFrameHeader(HeaderData) then
-    Result := True
-  else
-    Result := False;
+  Result := IsFrameHeader(HeaderData);
 end;
 
 { --------------------------------------------------------------------------- }
@@ -267,7 +266,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function IsXing(const Index: word; Data: array of byte): boolean;
+function IsXing(const Index: word; const Data: array of byte): boolean;
 begin
   { Get true if Xing encoder }
   Result :=
@@ -277,7 +276,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function GetXingInfo(const Index: word; Data: array of byte): VBRData;
+function GetXingInfo(const Index: word; const Data: array of byte): VBRData;
 begin
   { Extract Xing VBR info at given position }
   FillChar(Result, SizeOf(Result), 0);
@@ -298,7 +297,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function GetFhGInfo(const Index: word; Data: array of byte): VBRData;
+function GetFhGInfo(const Index: word; const Data: array of byte): VBRData;
 begin
   { Extract FhG VBR info at given position }
   FillChar(Result, SizeOf(Result), 0);
@@ -314,7 +313,7 @@ end;
 
 { --------------------------------------------------------------------------- }
 
-function FindVBR(const Index: word; Data: array of byte): VBRData;
+function FindVBR(const Index: word; const Data: array of byte): VBRData;
 var
   HeaderKind: array[1..4] of ansichar;
 begin
@@ -355,30 +354,28 @@ var
 begin
   { Search for valid frame }
   FillChar(Result, SizeOf(Result), 0);
-  Move(Data, HeaderData, SizeOf(HeaderData));
   for Iterator := 0 to SizeOf(Data) - MAX_MPEG_FRAME_LENGTH do
   begin
-    { Decode data if frame header found }
-    if IsFrameHeader(HeaderData) then
+    if (Data[Iterator] = $FF) and ((Data[Iterator + 1] and $E0) = $E0) then
     begin
-      DecodeHeader(HeaderData, Result);
-      { Check for next frame and try to find VBR header }
-      VBRIdx := Iterator + GetFrameLength(Result);
-      if (VBRIdx < SizeOf(Data)) and ValidFrameAt(VBRIdx, Data) then
+      Move(Data[Iterator], HeaderData[1], SizeOf(HeaderData));
+      { Decode data if frame header found }
+      if IsFrameHeader(HeaderData) then
       begin
-        Result.Found := True;
-        Result.Position := Iterator;
-        Result.Size := GetFrameLength(Result);
-        Result.Xing := IsXing(Iterator + SizeOf(HeaderData), Data);
-        VBR := FindVBR(Iterator + GetVBRDeviation(Result), Data);
-        break;
+        DecodeHeader(HeaderData, Result);
+        { Check for next frame and try to find VBR header }
+        VBRIdx := Iterator + GetFrameLength(Result);
+        if (VBRIdx < SizeOf(Data)) and ValidFrameAt(VBRIdx, Data) then
+        begin
+          Result.Found := True;
+          Result.Position := Iterator;
+          Result.Size := GetFrameLength(Result);
+          Result.Xing := IsXing(Iterator + SizeOf(HeaderData), Data);
+          VBR := FindVBR(Iterator + GetVBRDeviation(Result), Data);
+          break;
+        end;
       end;
     end;
-    { Prepare next data block }
-    HeaderData[1] := HeaderData[2];
-    HeaderData[2] := HeaderData[3];
-    HeaderData[3] := HeaderData[4];
-    HeaderData[4] := Data[Iterator + SizeOf(HeaderData)];
   end;
 end;
 
@@ -400,8 +397,10 @@ begin
     else
     begin
       MPEGSize := FMPEGEnd - FMPEGStart;
-      Result := trunc((MPEGSize - FFrame.Position) /
-        GetBitRate(FFrame) * 8);
+      if GetBitRate(FFrame) > 0 then
+        Result := trunc(MPEGSize / GetBitRate(FFrame) * 8)
+      else
+        Result := 0;
     end;
   end
   else
@@ -415,19 +414,8 @@ begin
 end;
 
 function TMP3Reader.UpdateFile: boolean;
-var
-  SaveFile: String;
 begin
-  SaveFile:=  ChangeFileExt(FileName, '.~.'+ ExtractFileExt(FileName));
-
-  result := SaveToFile(SaveFile);
-
-  // renaming is needed only when file has been rebuilt
-  if Result and (fTags.Padding < 1) then
-    begin
-      result := DeleteFile(FileName);
-      result := RenameFile(SaveFile, FileName);
-    end;
+  Result := SaveToFile(FileName);
 end;
 
 function TMP3Reader.isUpdateable: boolean;
@@ -460,7 +448,7 @@ begin
       until (FFrame.Found) or (Transferred < SizeOfData);
     if FFrame.Found then
     begin
-      FFrame.Position := fStream.Position + FFrame.Position;
+      FFrame.Position := (fStream.Position - Transferred) + FFrame.Position;
       FMPEGStart := FFrame.Position;
       FMPEGEnd := fStream.Size;
       fMediaProperty.BitRate:= getbitrate(fframe);
@@ -477,42 +465,113 @@ function TMP3Reader.SaveToFile(AFileName: Tfilename): boolean;
 var
   SourceStream: TBufferedFileStream;
   DestStream: TBufferedFileStream;
-  fOldSize: integer;
+  fOldSize: int64;
   wHeader : TID3Header;
   RealSize: DWord;
+  SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
 begin
-  result:= true;
+  Result := False;
+  if (not Assigned(fTags)) or (FileName = '') or (not FileExists(FileName)) then
+    Exit;
+
   inherited SaveToFile(AFilename);
-  SourceStream := TBufferedFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone);
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
 
-  SourceStream.Read(wheader, SizeOf(wheader));
-  if wheader.Marker = ID3_HEADER_MARKER then
-    fOldSize := SyncSafe_Decode(wheader.size);
+  if SameFile then
+  begin
+    SourceStream := TBufferedFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone);
+    try
+      fOldSize := 0;
+      FillChar(wHeader, SizeOf(wHeader), 0);
+      if SourceStream.Size >= SizeOf(wHeader) then
+        SourceStream.Read(wheader, SizeOf(wheader));
+      if wheader.Marker = ID3_HEADER_MARKER then
+      begin
+        fOldSize := SyncSafe_Decode(wheader.size) + SizeOf(wHeader);
+        if fOldSize > SourceStream.Size then
+          fOldSize := SourceStream.Size;
+      end;
 
-  RealSize := fTags.RealSize;
-
-  if fOldSize >= RealSize then
-    begin
-      // enough padding, rewrite only header sand clear padding
-      fTags.Padding := fOldSize - RealSize;
-      SourceStream.Seek(0, soFromBeginning);
-      fTags.WriteToStream(SourceStream);
-    end
+      RealSize := fTags.RealSize;
+      if (fOldSize >= SizeOf(wHeader)) and (DWord(fOldSize - SizeOf(wHeader)) >= RealSize) then
+      begin
+        // Enough padding: rewrite only header in-place
+        fTags.Padding := (fOldSize - SizeOf(wHeader)) - RealSize;
+        SourceStream.Seek(0, soFromBeginning);
+        fTags.WriteToStream(SourceStream);
+        Result := True;
+        Exit;
+      end;
+    finally
+      SourceStream.Free;
+    end;
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName));
+  end
   else
-  Try
-      // Not enough padding, rebuild the file
-      DestStream := TBufferedFileStream.Create(AFileName, fmCreate or fmOpenReadWrite or fmShareDenyWrite);
-      fTags.Padding := -1;
-    SourceStream.Seek(fOldSize, soFromBeginning);
-    fTags.WriteToStream(DestStream);
-    DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
-      DestStream.Free;
-  Except
-    Result:=false;
+    TargetWriteName := AFileName;
+
+  SourceStream := TBufferedFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+  DestStream := nil;
+  try
+    fOldSize := 0;
+    FillChar(wHeader, SizeOf(wHeader), 0);
+    if SourceStream.Size >= SizeOf(wHeader) then
+      SourceStream.Read(wheader, SizeOf(wheader));
+    if wheader.Marker = ID3_HEADER_MARKER then
+    begin
+      fOldSize := SyncSafe_Decode(wheader.size) + SizeOf(wHeader);
+      if fOldSize > SourceStream.Size then
+        fOldSize := SourceStream.Size;
+    end;
+
+    RealSize := fTags.RealSize;
+    try
+      DestStream := TBufferedFileStream.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyWrite);
+      if (fOldSize >= SizeOf(wHeader)) and (DWord(fOldSize - SizeOf(wHeader)) >= RealSize) then
+        fTags.Padding := (fOldSize - SizeOf(wHeader)) - RealSize
+      else
+        fTags.Padding := -1;
+      SourceStream.Seek(fOldSize, soFromBeginning);
+      fTags.WriteToStream(DestStream);
+      if SourceStream.Size > SourceStream.Position then
+        DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+      Result := True;
+    except
+      Result := False;
+    end;
+  finally
+    DestStream.Free;
+    SourceStream.Free;
   end;
 
-  SourceStream.Free;
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
 
+  if SameFile then
+  begin
+    BackupFile := FileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(FileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, FileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, FileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
+  end;
 end;
 
 initialization

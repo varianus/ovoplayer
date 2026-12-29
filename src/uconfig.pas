@@ -101,8 +101,7 @@ type
     procedure colorBackgroundChange(Sender: TObject);
     procedure ColorFontChange(Sender: TObject);
     procedure EngineInfoViewPrepareCanvas(Sender: TObject; aCol, aRow: integer; aState: TGridDrawState);
-    procedure EngineParamsEditorButtonClick(Sender: TObject; aCol, aRow: integer
-      );
+    procedure EngineParamsEditorButtonClick(Sender: TObject; aCol, aRow: integer);
     procedure FormClose(Sender: TObject; var CloseAction: TCloseAction);
     procedure FormCreate(Sender: TObject);
     procedure FormShow(Sender: TObject);
@@ -200,7 +199,7 @@ begin
   if rgAudioEngine.ItemIndex <> OldEngine then
     if EngineArray[oldEngine].Engine.GetEngineParamsCount > 0 then
       SetLength(engineParams, 0)//mcmcmcmcmcmcmcmcmcm
-      //          BackEnd.Config.SaveSubParams(EngineArray[OldEngine].Engine.GetEngineName);
+  //          BackEnd.Config.SaveSubParams(EngineArray[OldEngine].Engine.GetEngineName);
   ;
 
   OldEngine := rgAudioEngine.ItemIndex;
@@ -399,6 +398,10 @@ begin
   pcConfig.ShowTabs := False;
   //  sbInterface.click;
   ConfigToMap;
+  {$IFNDEF MULTIMEDIA_KEYS}
+  cbCaptureMMKeys.Visible := false;
+  {$ENDIF}
+
   {$IFDEF ASKMMKEYSMODE}
   rgKeyCaptureMode.Visible := True;
   {$ELSE}
@@ -412,6 +415,10 @@ begin
 
   {$IFNDEF SCREEN_LOCK}
   cbPauseWhenLocked.Visible := False;
+  {$ENDIF}
+
+  {$IFNDEF MPRIS2}
+  cbEnableSoundMenu.Visible := false;
   {$ENDIF}
 
 end;
@@ -508,7 +515,7 @@ begin
   GuiConfigObj.InterfaceParam.CaptureMMKeys     := cbCaptureMMKeys.Checked;
   GuiConfigObj.InterfaceParam.CaptureMMkeysMode := rgKeyCaptureMode.ItemIndex;
   GuiConfigObj.InterfaceParam.EnableSoundMenu   := cbEnableSoundMenu.Checked;
-  GuiConfigObj.InterfaceParam.EnableSoundMenu   := cbPauseWhenLocked.Checked;
+  GuiConfigObj.InterfaceParam.PauseWhenLocked   := cbPauseWhenLocked.Checked;
 
 
   // PLAYLIST
@@ -559,6 +566,7 @@ begin
   cbCaptureMMKeys.Checked    := GuiConfigObj.InterfaceParam.CaptureMMKeys;
   rgKeyCaptureMode.ItemIndex := GuiConfigObj.InterfaceParam.CaptureMMkeysMode;
   cbEnableSoundMenu.Checked  := GuiConfigObj.InterfaceParam.EnableSoundMenu;
+  cbPauseWhenLocked.Checked  := GuiConfigObj.InterfaceParam.PauseWhenLocked;
 
   // PLAYLIST
   cbRestart.Checked := BackEnd.PlayListParam.Restart;

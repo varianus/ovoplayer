@@ -24,7 +24,6 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
   {$DEFINE STACKTRACEDUMP} //  Dump stack trace on exception
 {$ENDIF FPC_FULLVERSION}
 
-{$DEFINE MULTIMEDIA_KEYS} //  Handle Multimedia Keys
 
 // Platform-dependent features
 {$IFDEF LINUX}
@@ -33,6 +32,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
   {$DEFINE MPRIS2}        // MPRIS V2 Interface
   {$DEFINE NOTIFYDBUS}    // use DBus notification
   {$DEFINE CATCH_SIGNAL}  // try to close gracefully on linux shutdown signal
+  {$IFDEF LCLGTK2}
+    {$DEFINE MULTIMEDIA_KEYS} //  Handle Multimedia Keys
+  {$ENDIF}
 {$ELSE}
   {$IFDEF UNIX}
     {$DEFINE NEEDCFGSUBDIR} // Need to add a sub-directory to configuration files directory
@@ -46,8 +48,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
   {$DEFINE SUPPORT_SHAPING}   // Rounded border of OSD popup, seems to work only on windows
   {$DEFINE TASKBAR_EXTENSION} // Add buttons to taskbar preview window, Win7 and higher only
   {$DEFINE SCREEN_LOCK}       // Pause player when screen is locked
-  {$DEFINE DARKSTYLE}         // Enable dark mode on Windows
+  {$IFDEF LCLWIN32}
+     {$DEFINE DARKSTYLE}         // Enable dark mode on Windows
+  {$ENDIF}
                               // Need MetaDarkStyle package from OPM or https://github.com/zamtmn/metadarkstyle
+  {$DEFINE MULTIMEDIA_KEYS} //  Handle Multimedia Keys
 {$ENDIF WINDOWS}
 
 {$IFDEF LCLWin32}

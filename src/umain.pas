@@ -33,8 +33,8 @@ uses
   {$IFDEF NOTIFYDBUS} notification,{$ENDIF}
   {$IFDEF TASKBAR_EXTENSION}taskbar_ext,{$ENDIF}
   {$IFDEF NETWORK_INTF}
-    {$ifdef Network_ss} netinf,{$ENDIF}
-    {$ifdef Network_Ws} netintfws,{$ENDIF}
+  {$ifdef Network_ss} netinf,{$ENDIF}
+  {$ifdef Network_Ws} netintfws,{$ENDIF}
   {$ENDIF}
   {$IFDEF MULTIMEDIA_KEYS}MultimediaKeys, {$ENDIF}
   {$IFDEF SCREEN_LOCK}screenlock,{$ENDIF}
@@ -52,12 +52,12 @@ type
 const
   GroupCount = 4;
   ArrayGroup: array  [0..GroupCount - 1] of TSortFields =
-   (
+    (
     (F1: tkAlbumArtist; F2: tkAlbum; F3: tkTrack),
     (F1: tkArtist; F2: tkAlbum; F3: tkTrack),
     (F1: tkYear; F2: tkAlbum; F3: tkTrack),
     (F1: tkGenre; F2: tkAlbum; F3: tkTrack)
-   );
+    );
 
 type
   { TfMainForm }
@@ -103,8 +103,8 @@ type
     FHeight: integer;
     FLeft: integer;
     FLeftPanelVisible: boolean;
-    FLeftPanelWidth: Integer;
-    FPlayInfoHeight: Integer;
+    FLeftPanelWidth: integer;
+    FPlayInfoHeight: integer;
     FTop: integer;
     FWidth: integer;
     FForm: TfMainForm;
@@ -112,8 +112,8 @@ type
     procedure SetHeight(AValue: integer);
     procedure SetLeft(AValue: integer);
     procedure SetLeftPanelVisible(AValue: boolean);
-    procedure SetLeftPanelWidth(AValue: Integer);
-    procedure SetPlayInfoHeight(AValue: Integer);
+    procedure SetLeftPanelWidth(AValue: integer);
+    procedure SetPlayInfoHeight(AValue: integer);
     procedure SetTop(AValue: integer);
     procedure SetWidth(AValue: integer);
   protected
@@ -125,8 +125,8 @@ type
     property Left: integer read FLeft write SetLeft;
     property LeftPanelVisible: boolean read FLeftPanelVisible write SetLeftPanelVisible;
     property ActivePage: integer read FActivePage write SetActivePage;
-    property LeftPanelWidth: Integer read FLeftPanelWidth write SetLeftPanelWidth;
-    property PlayInfoHeight: Integer read FPlayInfoHeight write SetPlayInfoHeight;
+    property LeftPanelWidth: integer read FLeftPanelWidth write SetLeftPanelWidth;
+    property PlayInfoHeight: integer read FPlayInfoHeight write SetPlayInfoHeight;
     procedure Load; override;
     constructor Create(aOwner: TConfig; Form: TfMainForm); reintroduce;
   end;
@@ -146,7 +146,6 @@ type
     Artist: TLabel;
     cbGroupBy: TComboBox;
     FilesTree: TTreeView;
-    MainMenu1: TMainMenu;
     MenuItem20: TMenuItem;
     MenuItem38: TMenuItem;
     MenuItem39: TMenuItem;
@@ -172,7 +171,6 @@ type
     pcCenter: TPageControl;
     Panel1: TPanel;
     pmPlaylists: TPopupMenu;
-    RateStars: TImageList;
     MenuItem21: TMenuItem;
     MenuItem40: TMenuItem;
     MenuItem41: TMenuItem;
@@ -287,7 +285,6 @@ type
     ToolButton5: TToolButton;
     imgCover: TImage;
     Album: TLabel;
-    Timer: TTimer;
     Title: TLabel;
     MainMenu: TMainMenu;
     mnuLoadPlaylist: TMenuItem;
@@ -387,14 +384,12 @@ type
     procedure slVolumeChange(Sender: TObject);
     procedure btnCloseCollectionStatClick(Sender: TObject);
     procedure slVolumeClick(Sender: TObject);
-    procedure TimerTimer(Sender: TObject);
     procedure btnUpDirClick(Sender: TObject);
     procedure tbRepeatClick(Sender: TObject);
     procedure TrackBarChange(Sender: TObject);
     procedure TrackBarMouseMove(Sender: TObject; Shift: TShiftState; X, Y: integer);
     procedure TrackBarMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: integer);
     procedure TrackDblClick(Sender: TObject);
-    procedure TrayIconClick(Sender: TObject);
     procedure TrayIconDblClick(Sender: TObject);
     procedure TrayIconMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: integer);
     procedure PlaylistTreeDblClick(Sender: TObject);
@@ -507,12 +502,13 @@ type
 
 const
   SortArray: array [tkAlbum..tkTracK] of TSortRow =
-    ((Kind: tkAlbum; FieldName: 'Album'; ImageIndex: 1),
-    (Kind: tkAlbumArtist; FieldName: 'AlbumArtist'; ImageIndex: 0),
-    (Kind: tkArtist; FieldName: 'Artist'; ImageIndex: 0),
-    (Kind: tkSong; FieldName: 'Title'; ImageIndex: 2),
-    (Kind: tkYear; FieldName: 'Year'; ImageIndex: 3),
-    (Kind: tkGenre; FieldName: 'Genre'; ImageIndex: 4),
+    (
+    (Kind: tkAlbum; FieldName: 'Album'; ImageIndex: 30),
+    (Kind: tkAlbumArtist; FieldName: 'AlbumArtist'; ImageIndex: 29),
+    (Kind: tkArtist; FieldName: 'Artist'; ImageIndex: 29),
+    (Kind: tkSong; FieldName: 'Title'; ImageIndex: 31),
+    (Kind: tkYear; FieldName: 'Year'; ImageIndex: 37),
+    (Kind: tkGenre; FieldName: 'Genre'; ImageIndex: 33),
     (Kind: tkTracK; FieldName: '(case track when 0 then coalesce(trackstring,0) else track end)'; ImageIndex: -1)
     //    (Kind: tkRating; FieldName: 'Rating'; ImageIndex: 5)
     );
@@ -617,14 +613,14 @@ begin
   Dirty := True;
 end;
 
-procedure TMainFormParam.SetLeftPanelWidth(AValue: Integer);
+procedure TMainFormParam.SetLeftPanelWidth(AValue: integer);
 begin
   if FLeftPanelWidth = AValue then Exit;
   FLeftPanelWidth := AValue;
   Dirty := True;
 end;
 
-procedure TMainFormParam.SetPlayInfoHeight(AValue: Integer);
+procedure TMainFormParam.SetPlayInfoHeight(AValue: integer);
 begin
   if FPlayInfoHeight = AValue then Exit;
   FPlayInfoHeight := AValue;
@@ -667,8 +663,8 @@ begin
   fWidth  := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'Width', FForm.ScaleFormTo96(FForm.Width)));
   fTop    := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'Top', FForm.ScaleFormTo96(FForm.Top)));
   fLeft   := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'Left', FForm.ScaleFormTo96(FForm.Left)));
-  FLeftPanelWidth   := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'LeftPanelWidth', FForm.ScaleFormTo96(FForm.pnlLeft.Width)));
-  FPlayInfoHeight   := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'PlayInfoHeight', FForm.ScaleFormTo96(FForm.pnlPlayInfo.Height)));
+  FLeftPanelWidth := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'LeftPanelWidth', FForm.ScaleFormTo96(FForm.pnlLeft.Width)));
+  FPlayInfoHeight := FForm.Scale96ToForm(Owner.Inifile.ReadInteger(Base, 'PlayInfoHeight', FForm.ScaleFormTo96(FForm.pnlPlayInfo.Height)));
   fActivePage := Owner.Inifile.ReadInteger(Base, 'ActivePage', 0);
   fLeftPanelVisible := Owner.Inifile.ReadBool(Base, 'LeftPanelVisible', True);
 
@@ -821,9 +817,9 @@ begin
     exit;
 
   if (myNode.isDir) then
-    myNode.ImageIndex := 7
+    myNode.ImageIndex := 11
   else
-    myNode.ImageIndex := 2;
+    myNode.ImageIndex := 31;
 
 end;
 
@@ -856,8 +852,8 @@ procedure TfMainForm.FormChangeBounds(Sender: TObject);
 begin
   FMainFormParam.Width  := Width;
   FMainFormParam.Height := Height;
-  FMainFormParam.Top := Top;
-  FMainFormParam.Left := Left;
+  FMainFormParam.Top    := Top;
+  FMainFormParam.Left   := Left;
 end;
 
 procedure TfMainForm.FormClose(Sender: TObject; var CloseAction: TCloseAction);
@@ -873,7 +869,7 @@ begin
   end
   else
   begin
-//    BackEnd.SaveState;
+    //    BackEnd.SaveState;
     SaveConfig(nil);
     CloseAction := caFree;
   end;
@@ -928,6 +924,7 @@ begin
         end;
       end;
     except
+      // ignore exception on image loading
     end;
     f.Free;
   end;
@@ -1058,6 +1055,35 @@ begin
   if Assigned(MyNetIntf) then
     FreeAndNil(MyNetIntf);
   {$ENDIF}
+
+  {$IFDEF MULTIMEDIA_KEYS}
+  if GuiConfigObj.InterfaceParam.CaptureMMKeys then
+  begin
+    if not Assigned(fMultimediaKeys) then
+      fMultimediaKeys := TMultimediaKeys.Create(GuiConfigObj.InterfaceParam.CaptureMMkeysMode, BackEnd);
+  end
+  else
+  if Assigned(fMultimediaKeys) then
+    FreeAndNil(fMultimediaKeys);
+  {$ENDIF}
+
+  {$IFDEF MPRIS2}
+  if GuiConfigObj.InterfaceParam.EnableSoundMenu then
+  begin
+    if not Assigned(mpris) then
+    begin
+      Mpris := TMpris2.Create;
+      Mpris.Activate(BackEnd);
+    end;
+  end
+  else
+  if Assigned(mpris) then
+  begin
+    mpris.Deactivate;
+    FreeAndNil(mpris);
+  end;
+  {$ENDIF}
+
 end;
 
 procedure TfMainForm.ActShowPreferencesExecute(Sender: TObject);
@@ -1338,10 +1364,12 @@ begin
   ClearPanelInfo;
 
   //Cache bitmap used for rating column painting
+  tmpSize.cx  := sgPlayList.DefaultRowHeight;
+  tmpSize.cy  := sgPlayList.DefaultRowHeight;
   RatingBack  := TBitmap.Create;
   RatingFront := TBitmap.Create;
-  RateStars.GetBitmap(1, RatingBack);
-  RateStars.GetBitmap(0, RatingFront);
+  DM.ilButtons.RenderString(RatingBack, clWindowText, tmpSize, StringOfChar(#$E820, 5));
+  DM.ilButtons.RenderString(RatingFront, clWindowText, tmpSize, StringOfChar(#$E81E, 5));
 
   BackEnd.OnPlayListChange     := @PlayListChange;
   BackEnd.AudioEngine.OnSongStart := @BackEndSongStart;
@@ -1409,7 +1437,9 @@ begin
   begin
     Mpris := TMpris2.Create;
     Mpris.Activate(BackEnd);
-  end;
+  end
+  else
+    Mpris := nil;
   {$ENDIF MPRIS}
 
   {$IFDEF TASKBAR_EXTENSION}
@@ -1427,11 +1457,15 @@ begin
     MyNetIntf.PrivateKey := GuiConfigObj.NetRemoteParam.PrivateKey;
     MyNetIntf.Activate(BackEnd);
 
-  end;
+  end
+  else
+    MyNetIntf := nil;
   {$ENDIF}
   {$IFDEF MULTIMEDIA_KEYS}
   if GuiConfigObj.InterfaceParam.CaptureMMKeys then
-    fMultimediaKeys := TMultimediaKeys.Create(GuiConfigObj.InterfaceParam.CaptureMMkeysMode, BackEnd);
+    fMultimediaKeys := TMultimediaKeys.Create(GuiConfigObj.InterfaceParam.CaptureMMkeysMode, BackEnd)
+  else
+    fMultimediaKeys := nil;
   {$ENDIF}
 
   {$IFDEF SCREEN_LOCK}
@@ -1439,17 +1473,10 @@ begin
   begin
     fscreenlock := TScreenLockHandler.Create(BackEnd);
     fscreenlock.Init;
-  end;
+  end
+  else
+    fscreenlock := nil;
   {$ENDIF}
-
-  try
-    if not FileExists(BackEnd.Config.GetPlaylistsPath + 'playlist.opl') then
-    ;
-
-  except
-    on e: Exception do
-
-  end;
 
   LoadedPlaylist := False;
   BackEnd.AutoSendPosEvents(True);
@@ -1492,7 +1519,10 @@ begin
 
   {$IFDEF MPRIS2}
   if Assigned(Mpris) then
+  begin
     Mpris.Deactivate;
+    mpris.Free;
+  end;
   {$ENDIF MPRIS}
   {$IFDEF TASKBAR_EXTENSION}
   Mytaskbar_ext.UnInit;
@@ -1759,8 +1789,8 @@ begin
 
     if not Assigned(PlaylistContainer) then
     begin
-      TPlaylistContainer.CreateDefaultFileIfMissing(BackEnd.Config.GetPlaylistsPath + 'playlist.opl');
-      PlaylistContainer := TPlaylistContainer.Create(BackEnd.Config.GetPlaylistsPath + 'playlist.opl');
+      TPlaylistContainer.CreateDefaultFileIfMissing(BackEnd.Config.GetPlaylistsPath + 'playlist' + CustomPlaylistExtension);
+      PlaylistContainer := TPlaylistContainer.Create(BackEnd.Config.GetPlaylistsPath + 'playlist' + CustomPlaylistExtension);
 
     end;
     PlaylistContainer.GetPlaylists(AutoPlayList);
@@ -2122,15 +2152,13 @@ end;
 
 procedure TfMainForm.pnlPlayInfoResize(Sender: TObject);
 var
-  ScaleFactor: Extended;
-  i: Integer;
+  ScaleFactor: extended;
+  i: integer;
 begin
   imgCover.Width := imgCover.Height;
-  ScaleFactor := ScaleFormTo96(imgCover.Height) / 100;
+  ScaleFactor    := ScaleFormTo96(imgCover.Height) / 100;
   for i := 0 to pnlPlayInfo.ControlCount - 1 do
-  begin
     pnlPlayInfo.Controls[i].Font.Size := Round(pnlPlayInfo.Controls[i].tag * ScaleFactor);
-  end;
   FMainFormParam.PlayInfoHeight := pnlPlayInfo.Height;
 
 end;
@@ -2147,7 +2175,7 @@ begin
   if (ARow > 0) and (aCol = 11) and (BackEnd.PlayList[ARow - 1].ID <> -1) then
   begin
     R1     := sgPlayList.CellRect(ACol, ARow);
-    Rating := trunc(((p.x - R1.Left) * 10) / RateStars.Width);
+    Rating := trunc(((p.x - R1.Left) * 10) / sgPlayList.DefaultRowHeight);
     BackEnd.PlayList[ARow - 1].Rating := rating;
     BackEnd.PlayList[ARow - 1].TmpRating := -1;
     BackEnd.mediaLibrary.SetRating(BackEnd.PlayList[ARow - 1].ID, Rating);
@@ -2217,11 +2245,11 @@ begin
   begin
     aBmp := TBitmap.Create;
     case BackEnd.AudioEngine.State of
-      ENGINE_PAUSE: dm.ilSmall.GetBitmap(10, aBmp);
-      ENGINE_STOP: dm.ilSmall.GetBitmap(11, aBmp);
-      ENGINE_PLAY: dm.ilSmall.GetBitmap(6, aBmp);
+      ENGINE_PAUSE: dm.ilButtons.GetBitmap(1, aBmp);
+      ENGINE_STOP: dm.ilButtons.GetBitmap(3, aBmp);
+      ENGINE_PLAY: dm.ilButtons.GetBitmap(2, aBmp);
       else
-        dm.ilSmall.GetBitmap(12, aBmp)
+        dm.ilButtons.GetBitmap(26, aBmp)
     end;
 
 
@@ -2598,7 +2626,7 @@ begin
   if (ARow > 0) and (aCol = 11) and (BackEnd.PlayList[ARow - 1].ID <> -1) then
   begin
     R1     := sgPlayList.CellRect(ACol, ARow);
-    Rating := trunc(((x - R1.Left) * 10) / RateStars.Width);
+    Rating := trunc(((x - R1.Left) * 10) / sgPlayList.DefaultRowHeight);
     BackEnd.PlayList[ARow - 1].TmpRating := rating;
     //       sgPlayList.InvalidateCell(ACol, ARow);
     sgPlayList.Invalidate;
@@ -2702,17 +2730,6 @@ begin
   BackEnd.SetVolume(slVolume.Position);
 end;
 
-procedure TfMainForm.TimerTimer(Sender: TObject);
-begin
-  //if (BackEnd.AudioEngine.State = ENGINE_PLAY)  then
-  //begin
-  //  if not seeking then
-  //    TrackBar.Position := BackEnd.Position;
-  //end;
-
-  //lbTime.Caption := TimeToStr(BackEnd.Position / MSecsPerDay);
-end;
-
 procedure TfMainForm.btnUpDirClick(Sender: TObject);
 begin
   LoadDir(UpperDirectory(CurrentPath));
@@ -2764,11 +2781,6 @@ begin
   info := TfSongInfo.Create(Application);
   info.InitFromFile(BackEnd.PlayList.CurrentItem.FullName);
   info.Show;
-end;
-
-procedure TfMainForm.TrayIconClick(Sender: TObject);
-begin
-  //  ShowNotification;
 end;
 
 procedure TfMainForm.TrayIconDblClick(Sender: TObject);
@@ -2961,20 +2973,12 @@ begin
 end;
 
 procedure TfMainForm.ClearPanelInfo;
-//var
-//  lFile: string;
 begin
-  Title.Caption := rNotPlaying;
-  Album.Caption := '';
-  Artist.Caption := '';
-  //  Track.Caption     := '';
+  Title.Caption     := rNotPlaying;
+  Album.Caption     := '';
+  Artist.Caption    := '';
   TrackBar.Position := 0;
-  lbTime.Caption := FormatTimeRange(0);
-  //lFile := backend.Config.GetResourcesPath + 'logo.png';
-  //if not FileExists(lFile) then
-  //  DebugLn('[TfMainForm.ClearPanelInfo] File not found: ' + lFile)
-  //else
-  //  imgCover.Picture.LoadFromFile(lFile);
+  lbTime.Caption    := FormatTimeRange(0);
   imgCover.Picture.LoadFromResourceName(HINSTANCE, 'NOCOVER');
   Caption := DisplayAppName;
 end;
@@ -3070,7 +3074,6 @@ begin
         ColWidths[i] := 0;
 
   h := THackGrid(sgPlayList);
-
 
   Diffs := h.gcache.ClientWidth - h.gcache.FixedWidth - TotalSize - 1;
 
