@@ -9,6 +9,9 @@
 *.ppu
 *.compiled
 
+!packages/binary
+!packages/binary/**/*.dll
+
 backup/
 lib/
 bin/
