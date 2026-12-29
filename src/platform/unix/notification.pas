@@ -74,8 +74,8 @@ const
 
 
 implementation
-uses
-  DbusExtension;
+uses LazLoggerBase;
+
 { TNotificationClient }
 
 const
@@ -83,6 +83,24 @@ const
   NOTIFY_DBUS_CORE_INTERFACE ='org.freedesktop.Notifications';
   NOTIFY_DBUS_CORE_OBJECT    ='/org/freedesktop/Notifications';
 
+ type
+   EDbusError =  EXception;
+
+function CheckDbusError(Error: DBusError; RaiseException: boolean): boolean;
+begin
+  Result := true;
+  if dbus_error_is_set(@Error) <> 0 then
+  try
+    Result := false;
+    if RaiseException then
+       Raise EDbusError.Create('DBUS Error:' + Error.message)
+    else
+       DebugLn('DBUS Error:' + Error.message);
+  finally
+    dbus_error_free(@Error);
+  end;
+
+end;
 
 constructor TNotificationClient.Create;
 begin
